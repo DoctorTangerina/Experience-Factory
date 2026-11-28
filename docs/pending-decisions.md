@@ -72,6 +72,12 @@ ADR-0004 decides there is a scheduled timer, a systemd user timer or cron, that 
 
 **Blocks:** retrying failed analysis, periodic Packager runs, and Trace retention in a real installation.
 
+## Experience Factory cost as Metrics
+
+Token usage and cost are recorded per Analyst run, one analysis of one Task, per model actually used (#18). ADR-0005 also says they are Metrics in the system's own GQM plan, per run, per Task and per role, and that plan does not exist yet. Still undecided: which Goal and Questions they answer, how per-role cost is recorded once the Advisor and Packager make LLM calls, and how prices are kept current (the Anthropic adapter holds a price table; a model it cannot price records an unknown cost).
+
+**Blocks:** self-evaluation of what the Experience Factory costs.
+
 ## Offline replay benchmark
 
 ADR-0002 keeps offline replay as a complement to Holdouts. Open questions: which past Tasks form the benchmark, how a Task is replayed (environment snapshot, frozen repository revision), and how replay Outcomes are compared with live ones.
