@@ -24,6 +24,7 @@ from experience_factory import (
     Task,
     TraceSegment,
 )
+from experience_factory.analysis_worker import StartAnalyst
 from experience_factory.clock import utc_now
 from experience_factory.packages import ExperienceBasePackages
 from experience_factory.sqlite_store import SqliteStore
@@ -36,8 +37,14 @@ class ArrangeableExperienceBase(ExperienceBase):
     """The Experience Base the core opens, plus a way to put Packages straight into it in any state,
     with the same checks a Package written by the Packager gets."""
 
-    def __init__(self, store: SqliteStore, *, clock: Clock = utc_now) -> None:
-        super().__init__(store, clock=clock)
+    def __init__(
+        self,
+        store: SqliteStore,
+        *,
+        clock: Clock = utc_now,
+        start_analyst: StartAnalyst | None = None,
+    ) -> None:
+        super().__init__(store, clock=clock, start_analyst=start_analyst)
         self._arranged_packages = ExperienceBasePackages(store)
 
     def arrange_package(
@@ -90,10 +97,14 @@ class ArrangeableExperienceBase(ExperienceBase):
 
 
 def open_arrangeable_experience_base(
-    path: Path | str, *, clock: Clock = utc_now
+    path: Path | str, *, clock: Clock = utc_now, start_analyst: StartAnalyst | None = None
 ) -> ArrangeableExperienceBase:
-    """Open (creating if needed) the Experience Base at `path`, as `open_experience_base` does."""
-    return ArrangeableExperienceBase(SqliteStore(Path(path)), clock=clock)
+    """Open (creating if needed) the Experience Base at `path`, as `open_experience_base` does,
+    except that ending a Task starts no Analyst worker unless `start_analyst` is given: the queued
+    Task waits for `run_analyst`, as it would for the scheduled run."""
+    return ArrangeableExperienceBase(
+        SqliteStore(Path(path)), clock=clock, start_analyst=start_analyst
+    )
 
 
 def define_goal(experience_base: ExperienceBase) -> Goal:

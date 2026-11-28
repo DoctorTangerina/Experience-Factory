@@ -45,7 +45,15 @@ Carried over from #15 (BS-002). A Harness Adapter submits a Task's Evidence Pack
 
 A Task that ended can be reopened (#69), possibly after the Analyst analysed it and the Packager started packaging its Lessons Learned. Proposed direction, not yet decided: the Analyst analyses the whole Task again each time it ends, earlier Lessons Learned are kept, and the Packager supersedes any the new analysis replaces.
 
+Interim rule (#17): every end queues the Task for the Analyst again, a queued Task that is reopened before its analysis waits until it ends again, and a re-analysis records only the Metric values the Task does not have yet, so values from an earlier analysis are kept.
+
 **Blocks:** Analyst handling of reopened Tasks (Analyst spec).
+
+## Organization Goals in analysis
+
+A Task's start selects only Project Goals (#9), and the Analyst answers the Questions of the Task's selected Goals (#17), so Organization Goals' Metrics are never extracted. Organization Goals "apply to every Project in the Organization" (CONTEXT.md), which suggests every Task should be measured against them. Options raised so far: the Analyst also answers every Organization Goal in force for each Task; or the Advisor may select Organization Goals for a Task.
+
+**Blocks:** extracting Organization Goal Metrics, and with it the default Organization Goals.
 
 ## Offline replay benchmark
 

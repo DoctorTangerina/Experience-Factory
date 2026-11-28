@@ -142,11 +142,11 @@ A Goal for one Project, proposed by the Experience Factory from the Project's Ch
 A GQM question that refines a Goal into something answerable from Traces and Evidence Packs.
 
 **Metric**:
-A GQM metric: a defined, versioned measurement that answers a Question. A Metric's definition is its text, kind, rubric and judge taken together; changing any of them changes the definition, and changing a Metric's definition creates a new Metric.
+A GQM metric: a defined, versioned measurement that answers a Question. A Metric's definition is its text, kind, rubric, judge and computation taken together; changing any of them changes the definition, and changing a Metric's definition creates a new Metric.
 _Avoid_: KPI, stat
 
 **Objective Metric**:
-A Metric computed deterministically from Traces or downstream signals.
+A Metric computed deterministically from Traces or downstream signals, by the built-in computation its definition names. An Objective Metric that names no computation is not extracted.
 
 **Judged Metric**:
 A Metric assessed by an LLM against a rubric. The judge's identity (provider, model, effort) is part of the Metric's definition. Anything relying on a Judged Metric is flagged as such.

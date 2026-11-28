@@ -1,8 +1,8 @@
 """Data Package export as Parquet, for research analysis outside the system (US-005, ADR-0004).
 
 One row per recorded value. Each row carries everything needed to interpret the value: the Metric
-version's definition, kind, rubric and judge, the model that produced a judged value, the Task's
-Characterization with its schema version, the Goals selected for the Task and its Holdout
+version's definition, kind, rubric, judge and computation, the model that produced a judged value,
+the Task's Characterization with its schema version, the Goals selected for the Task and its Holdout
 assignment.
 
 pyarrow is imported only here, so commands that never export do not pay for loading it.
@@ -46,6 +46,7 @@ def write_parquet(records: Sequence[DataPackageRecord], path: Path) -> None:
             ("judge_provider", pa.string()),
             ("judge_model", pa.string()),
             ("judge_effort", pa.string()),
+            ("metric_computation", pa.string()),
             ("judged_by_model", pa.string()),
             ("characterization_schema_version", pa.string()),
             ("characterization", _characterization_type(set_valued)),
@@ -101,6 +102,7 @@ def _row(record: DataPackageRecord, set_valued: Mapping[str, bool]) -> dict[str,
         "judge_provider": judge_provider,
         "judge_model": judge_model,
         "judge_effort": judge_effort,
+        "metric_computation": definition.computation,
         "judged_by_model": record.judged_by_model,
         "characterization_schema_version": record.characterization.schema_version,
         "characterization": _characterization(record.characterization.attributes, set_valued),

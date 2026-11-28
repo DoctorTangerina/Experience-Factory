@@ -8,6 +8,8 @@ from pathlib import Path
 from types import TracebackType
 from typing import Self
 
+from experience_factory.analysis_worker import StartAnalyst, detached_analyst_worker
+from experience_factory.analyst import Analyst
 from experience_factory.clock import Clock, utc_now
 from experience_factory.data_packages import Characterization, DataPackageRecord, DataPackages
 from experience_factory.evidence_packs import EvidencePack, EvidencePacks
@@ -41,9 +43,12 @@ class ExperienceBase:
     """One open Experience Base: the GQM plan, Data Packages, Packages and, later, everything
     else."""
 
-    def __init__(self, store: Store, *, clock: Clock = utc_now) -> None:
+    def __init__(
+        self, store: Store, *, clock: Clock = utc_now, start_analyst: StartAnalyst | None = None
+    ) -> None:
         self._store = store
         self._clock = clock
+        self._start_analyst = start_analyst
         self._plan = GqmPlan(store)
         self._data_packages = DataPackages(store, store)
         self._task_boundaries = TaskBoundaries(store, clock)
@@ -53,6 +58,7 @@ class ExperienceBase:
         self._evidence_packs = EvidencePacks(store, store)
         self._packages = ExperienceBasePackages(store)
         self._packager = Packager()
+        self._analyst = Analyst(store, store, self._plan, self._traces, self._data_packages)
 
     def close(self) -> None:
         self._store.close()
@@ -160,16 +166,21 @@ class ExperienceBase:
         kind: MetricKind,
         rubric: str | None = None,
         judge: Judge | None = None,
+        computation: str | None = None,
     ) -> Metric:
         """Answer the Question with id `question_id` by a Metric of the given kind, in force at
         once (a human added it).
 
         A Judged Metric must carry the rubric it is assessed against and the judge that assesses it.
+        An Objective Metric is extracted by the Analyst if it names its `computation`, the id of
+        the deterministic code that measures it (`objective_metrics`).
         """
         return self._plan.add_metric(
             question_id,
             name=name,
-            definition=MetricDefinition(text=definition, kind=kind, rubric=rubric, judge=judge),
+            definition=MetricDefinition(
+                text=definition, kind=kind, rubric=rubric, judge=judge, computation=computation
+            ),
         )
 
     def propose_metric(
@@ -181,6 +192,7 @@ class ExperienceBase:
         kind: MetricKind,
         rubric: str | None = None,
         judge: Judge | None = None,
+        computation: str | None = None,
     ) -> Metric:
         """Propose a Metric answering the Question with id `question_id` (the Analyst's
         operation). It is checked like an added Metric, and not in force until a human approves
@@ -188,7 +200,9 @@ class ExperienceBase:
         return self._plan.add_metric(
             question_id,
             name=name,
-            definition=MetricDefinition(text=definition, kind=kind, rubric=rubric, judge=judge),
+            definition=MetricDefinition(
+                text=definition, kind=kind, rubric=rubric, judge=judge, computation=computation
+            ),
             state=ApprovalState.PROPOSED,
         )
 
@@ -214,6 +228,7 @@ class ExperienceBase:
         kind: MetricKind,
         rubric: str | None = None,
         judge: Judge | None = None,
+        computation: str | None = None,
     ) -> Metric:
         """Change the definition of the Metric with id `metric_id`, creating its next version (a
         human's operation).
@@ -224,7 +239,10 @@ class ExperienceBase:
         cannot be redefined.
         """
         return self._plan.redefine_metric(
-            metric_id, MetricDefinition(text=definition, kind=kind, rubric=rubric, judge=judge)
+            metric_id,
+            MetricDefinition(
+                text=definition, kind=kind, rubric=rubric, judge=judge, computation=computation
+            ),
         )
 
     def list_organization_goals(self) -> list[Goal]:
@@ -266,12 +284,37 @@ class ExperienceBase:
 
     def end_task(self, task_id: str) -> None:
         """End the open Task with id `task_id`. A later session that continues it, or names its
-        work item, reopens it. Its Trace ages from its most recent end."""
+        work item, reopens it. Its Trace ages from its most recent end.
+
+        Ending the Task queues it for the Analyst and starts the Analyst's worker for it, which
+        runs in a detached process and does not hold up the caller (ADR-0004).
+        """
         self._task_boundaries.end_task(task_id)
+        if self._start_analyst is not None:
+            self._start_analyst(task_id)
 
     def get_task(self, task_id: str) -> Task:
         """The Task with id `task_id`."""
         return self._task_boundaries.get_task(task_id)
+
+    # The Analyst
+
+    def queued_for_analysis(self) -> list[str]:
+        """The ids of the Tasks queued for the Analyst, in the order they were last queued. Each
+        end of a Task queues it, and analysing it takes it out of the queue."""
+        return self._analyst.queued()
+
+    def run_analyst(self, task_id: str | None = None) -> None:
+        """Analyse the queued Task with id `task_id`, or every queued Task if None, one at a time
+        in the order queued: record the Objective Metric values of each Task's selected Goals in
+        force, computed from its Trace, in the Data Packages.
+
+        The detached worker a Task's end starts runs this for that Task; the scheduled timer runs
+        it for every queued Task, retrying work a worker did not finish (ADR-0004). A Task reopened
+        since it was queued stays queued until it ends again. A Task analysed before keeps the
+        Metric values already recorded for it.
+        """
+        self._analyst.run(task_id)
 
     # Harness Adapter capabilities
 
@@ -427,9 +470,16 @@ class ExperienceBase:
         self._packager.run()
 
 
-def open_experience_base(path: Path | str, *, clock: Clock = utc_now) -> ExperienceBase:
+def open_experience_base(
+    path: Path | str, *, clock: Clock = utc_now, start_analyst: StartAnalyst | None = None
+) -> ExperienceBase:
     """Open (creating if needed) the Experience Base stored in the SQLite database at `path`.
 
     `clock` is where the core reads the current time, such as when a Task ends; tests pass a fake.
+    `start_analyst` starts the Analyst for a Task that has just ended; by default it starts a
+    detached worker process on this database.
     """
-    return ExperienceBase(SqliteStore(Path(path)), clock=clock)
+    path = Path(path)
+    if start_analyst is None:
+        start_analyst = detached_analyst_worker(path)
+    return ExperienceBase(SqliteStore(path), clock=clock, start_analyst=start_analyst)

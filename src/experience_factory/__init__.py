@@ -46,6 +46,7 @@ from experience_factory.gqm import (
     MissingJudgeError,
     MissingRubricError,
     Question,
+    UnknownComputationError,
     UnknownElementError,
 )
 from experience_factory.harness_adapters import (
@@ -153,6 +154,7 @@ __all__ = [
     "TraceSegment",
     "TraceSpan",
     "UnapprovedMetricError",
+    "UnknownComputationError",
     "UnknownElementError",
     "UnknownPackageError",
     "UnknownTaskError",

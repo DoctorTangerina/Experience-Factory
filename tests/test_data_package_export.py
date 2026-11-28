@@ -106,3 +106,22 @@ def test_each_exported_value_carries_its_measurement_context(
         }
     ]
     assert row["holdout"] is True
+
+
+def test_an_exported_objective_value_names_the_computation_that_measured_it(
+    experience_base: ExperienceBase, goal: Goal, tmp_path: Path
+) -> None:
+    question = experience_base.add_question(goal.id, text="How many tool calls does a Task make?")
+    metric = experience_base.add_metric(
+        question.id,
+        name="tool calls per Task",
+        definition="Number of tool calls in the Task's Trace.",
+        kind=MetricKind.OBJECTIVE,
+        computation="trace.tool_calls",
+    )
+    task = open_started_task(experience_base, goal_ids=[goal.id])
+    experience_base.record_metric_value(task.id, metric_id=metric.id, metric_version=1, value=14)
+
+    [row] = exported_rows(experience_base, tmp_path / "data-packages.parquet")
+
+    assert row["metric_computation"] == "trace.tool_calls"
