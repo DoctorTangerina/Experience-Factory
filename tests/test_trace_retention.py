@@ -3,7 +3,7 @@ reduces Traces past it to the spans cited by live Lessons Learned or Packages. D
 core public API, the way a Harness Adapter and the scheduled timer would."""
 
 from collections.abc import Iterator
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -33,6 +33,7 @@ from experience_factory import (
 from tests.support import (
     PROJECT,
     ArrangeableExperienceBase,
+    FakeClock,
     FakeHarnessAdapter,
     define_goal,
     define_project_goal,
@@ -84,19 +85,6 @@ PACK = EvidencePack(
         ),
     ),
 )
-
-
-class FakeClock:
-    """The time the core reads, moved forward by the test."""
-
-    def __init__(self) -> None:
-        self.now = datetime(2026, 11, 1, 12, 0, tzinfo=UTC)
-
-    def __call__(self) -> datetime:
-        return self.now
-
-    def advance(self, by: timedelta) -> None:
-        self.now += by
 
 
 @pytest.fixture

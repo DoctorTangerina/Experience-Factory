@@ -1,6 +1,6 @@
 """Experience Factory: long-term memory for LLM-based agents after Basili's Experience Factory."""
 
-from experience_factory.analyst import AnalysisFailedError
+from experience_factory.analyst import AnalysisFailedError, AnalystRun, ModelUsage
 from experience_factory.clock import Clock
 from experience_factory.core import ExperienceBase, open_experience_base
 from experience_factory.data_packages import (
@@ -33,6 +33,18 @@ from experience_factory.evidence_packs import (
     RejectedAlternative,
     RepositoryRevisions,
     RisksAndAssumptions,
+)
+from experience_factory.foundation_model import (
+    FoundationModel,
+    FoundationModelCapability,
+    FoundationModelError,
+    IncompleteModelOutputError,
+    InvalidModelOutputError,
+    ModelRefusalError,
+    ModelRequest,
+    ModelResponse,
+    TokenUsage,
+    UnknownProviderError,
 )
 from experience_factory.gqm import (
     ApprovalStateError,
@@ -89,6 +101,7 @@ from experience_factory.traces import (
 
 __all__ = [
     "AnalysisFailedError",
+    "AnalystRun",
     "ApplicabilityScope",
     "ApprovalStateError",
     "AttributeValue",
@@ -108,6 +121,9 @@ __all__ = [
     "EvidencePackError",
     "EvidencePackSchemaError",
     "ExperienceBase",
+    "FoundationModel",
+    "FoundationModelCapability",
+    "FoundationModelError",
     "Goal",
     "GoalOutsideProjectError",
     "GoalStatement",
@@ -116,7 +132,9 @@ __all__ = [
     "HarnessCapability",
     "HygieneCheck",
     "IncompleteJudgeError",
+    "IncompleteModelOutputError",
     "InvalidClaimStatusError",
+    "InvalidModelOutputError",
     "InvalidRetentionWindowError",
     "JsonValue",
     "Judge",
@@ -128,6 +146,10 @@ __all__ = [
     "MissingJudgeModelError",
     "MissingReasonError",
     "MissingRubricError",
+    "ModelRefusalError",
+    "ModelRequest",
+    "ModelResponse",
+    "ModelUsage",
     "Package",
     "PackageError",
     "PackageState",
@@ -149,6 +171,7 @@ __all__ = [
     "TaskStartAfterEndError",
     "TaskStartAlreadyRecordedError",
     "TaskStartNotRecordedError",
+    "TokenUsage",
     "ToolCall",
     "Trace",
     "TraceEvent",
@@ -159,6 +182,7 @@ __all__ = [
     "UnknownComputationError",
     "UnknownElementError",
     "UnknownPackageError",
+    "UnknownProviderError",
     "UnknownTaskError",
     "open_experience_base",
 ]

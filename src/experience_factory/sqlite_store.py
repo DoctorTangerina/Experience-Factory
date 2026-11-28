@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 
-from experience_factory.analyst import QueuedAnalysis
+from experience_factory.analyst import AnalystRun, ModelUsage, QueuedAnalysis
 from experience_factory.data_packages import (
     AttributeValue,
     Characterization,
@@ -234,6 +234,27 @@ CREATE TABLE IF NOT EXISTS retained_trace_spans (
 CREATE TABLE IF NOT EXISTS analysis_queue (
     task_id TEXT    NOT NULL PRIMARY KEY REFERENCES task_boundaries (id),
     seq     INTEGER NOT NULL
+);
+
+-- Every Analyst run, one analysis of one Task, completed or failed, with the tokens it used and
+-- what they cost per model actually used (ADR-0005). seq orders the runs.
+CREATE TABLE IF NOT EXISTS analyst_runs (
+    id        TEXT    NOT NULL PRIMARY KEY,
+    task_id   TEXT    NOT NULL REFERENCES task_boundaries (id),
+    completed INTEGER NOT NULL CHECK (completed IN (0, 1)),
+    ended_at  TEXT    NOT NULL,
+    seq       INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS analyst_run_usage (
+    run_id        TEXT    NOT NULL REFERENCES analyst_runs (id),
+    position      INTEGER NOT NULL,
+    provider      TEXT    NOT NULL,
+    model         TEXT    NOT NULL,
+    input_tokens  INTEGER NOT NULL,
+    output_tokens INTEGER NOT NULL,
+    cost_usd      REAL,
+    PRIMARY KEY (run_id, position)
 );
 
 -- Each Task's Evidence Pack, as submitted by its Harness Adapter: at most one per Task.
@@ -648,6 +669,15 @@ class SqliteStore:
                 ),
             )
 
+    def has_metric_value(self, task_id: str, metric_id: str, metric_version: int) -> bool:
+        return self._exists(
+            "SELECT 1 FROM metric_values"
+            " WHERE task_id = ? AND metric_id = ? AND metric_version = ?",
+            task_id,
+            metric_id,
+            metric_version,
+        )
+
     def list_data_package_records(self) -> list[DataPackageRecord]:
         rows = self._conn.execute(
             "SELECT v.task_id, v.metric_id, v.metric_version, v.value, v.judged_by_model,"
@@ -753,6 +783,64 @@ class SqliteStore:
             "SELECT goal_id FROM task_goals WHERE task_id = ? ORDER BY position", (task_id,)
         ).fetchall()
         return [row["goal_id"] for row in rows]
+
+    def add_analyst_run(self, run: AnalystRun) -> None:
+        run_id = str(uuid.uuid4())
+        with self._conn:
+            self._conn.execute(
+                "INSERT INTO analyst_runs (id, task_id, completed, ended_at, seq)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (
+                    run_id,
+                    run.task_id,
+                    int(run.completed),
+                    run.ended_at.isoformat(),
+                    self._next_seq("analyst_runs"),
+                ),
+            )
+            self._conn.executemany(
+                "INSERT INTO analyst_run_usage (run_id, position, provider, model, input_tokens,"
+                " output_tokens, cost_usd) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (
+                        run_id,
+                        position,
+                        usage.provider,
+                        usage.model,
+                        usage.input_tokens,
+                        usage.output_tokens,
+                        usage.cost_usd,
+                    )
+                    for position, usage in enumerate(run.usage)
+                ],
+            )
+
+    def analyst_runs(self) -> list[AnalystRun]:
+        runs = self._conn.execute(
+            "SELECT id, task_id, completed, ended_at FROM analyst_runs ORDER BY seq"
+        ).fetchall()
+        return [
+            AnalystRun(
+                task_id=run["task_id"],
+                completed=bool(run["completed"]),
+                ended_at=datetime.fromisoformat(run["ended_at"]),
+                usage=tuple(
+                    ModelUsage(
+                        provider=usage["provider"],
+                        model=usage["model"],
+                        input_tokens=usage["input_tokens"],
+                        output_tokens=usage["output_tokens"],
+                        cost_usd=usage["cost_usd"],
+                    )
+                    for usage in self._conn.execute(
+                        "SELECT provider, model, input_tokens, output_tokens, cost_usd"
+                        " FROM analyst_run_usage WHERE run_id = ? ORDER BY position",
+                        (run["id"],),
+                    )
+                ),
+            )
+            for run in runs
+        ]
 
     def find_task(self, task_id: str) -> Task | None:
         row = self._conn.execute(

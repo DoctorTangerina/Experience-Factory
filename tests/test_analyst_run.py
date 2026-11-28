@@ -6,7 +6,7 @@ and the scheduled timer would."""
 import subprocess
 import sys
 import time
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -18,7 +18,6 @@ from experience_factory import (
     EvidenceItem,
     EvidencePack,
     Goal,
-    Judge,
     Manifest,
     Metric,
     MetricKind,
@@ -38,6 +37,7 @@ from tests.support import (
     CHARACTERIZATION,
     PROJECT,
     ArrangeableExperienceBase,
+    FakeClock,
     FakeHarnessAdapter,
     define_project_goal,
     open_arrangeable_experience_base,
@@ -198,7 +198,7 @@ def test_the_analyst_answers_only_the_metrics_in_force_of_the_tasks_selected_goa
     assert [r.metric.id for r in experience_base.data_package_records()] == [in_force.id]
 
 
-def test_an_objective_metric_naming_no_computation_and_a_judged_metric_get_no_value_yet(
+def test_an_objective_metric_naming_no_computation_gets_no_value(
     experience_base: ArrangeableExperienceBase, adapter: FakeHarnessAdapter
 ) -> None:
     goal = define_project_goal(experience_base, PROJECT, issue="wasted tool calls")
@@ -208,14 +208,6 @@ def test_an_objective_metric_naming_no_computation_and_a_judged_metric_get_no_va
         name="tool calls per Task",
         definition="Number of tool calls in the Task's Trace.",
         kind=MetricKind.OBJECTIVE,
-    )
-    experience_base.add_metric(
-        question.id,
-        name="plan quality",
-        definition="How sound the Task's plan was.",
-        kind=MetricKind.JUDGED,
-        rubric="1: no plan ... 5: a plan that anticipated every failure",
-        judge=Judge(provider="anthropic", model="claude-haiku-5-5", effort="low"),
     )
     task = _started_task(experience_base, adapter, goal_ids=[goal.id])
     adapter.hand_over(task, _segment(tool_calls=2))
@@ -416,16 +408,6 @@ def test_a_trace_reduced_by_retention_is_not_measured(db_path: Path) -> None:
 
         assert experience_base.data_package_records() == []
         assert experience_base.queued_for_analysis() == []
-
-
-class FakeClock:
-    """The time the core reads, moved forward by the test."""
-
-    def __init__(self) -> None:
-        self.now = datetime(2026, 11, 1, 12, 0, tzinfo=UTC)
-
-    def __call__(self) -> datetime:
-        return self.now
 
 
 # The computation is part of an Objective Metric's definition

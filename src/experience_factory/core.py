@@ -9,10 +9,11 @@ from types import TracebackType
 from typing import Self
 
 from experience_factory.analysis_worker import StartAnalyst, detached_analyst_worker
-from experience_factory.analyst import Analyst
+from experience_factory.analyst import Analyst, AnalystRun
 from experience_factory.clock import Clock, utc_now
 from experience_factory.data_packages import Characterization, DataPackageRecord, DataPackages
 from experience_factory.evidence_packs import EvidencePack, EvidencePacks
+from experience_factory.foundation_model import FoundationModel, FoundationModels
 from experience_factory.gqm import (
     ApprovalState,
     Goal,
@@ -44,7 +45,12 @@ class ExperienceBase:
     else."""
 
     def __init__(
-        self, store: Store, *, clock: Clock = utc_now, start_analyst: StartAnalyst | None = None
+        self,
+        store: Store,
+        *,
+        clock: Clock = utc_now,
+        start_analyst: StartAnalyst | None = None,
+        foundation_models: Iterable[FoundationModel] = (),
     ) -> None:
         self._store = store
         self._clock = clock
@@ -58,7 +64,16 @@ class ExperienceBase:
         self._evidence_packs = EvidencePacks(store, store)
         self._packages = ExperienceBasePackages(store)
         self._packager = Packager()
-        self._analyst = Analyst(store, store, self._plan, self._traces, self._data_packages)
+        self._analyst = Analyst(
+            store,
+            store,
+            self._plan,
+            self._traces,
+            self._evidence_packs,
+            self._data_packages,
+            FoundationModels(foundation_models),
+            clock,
+        )
 
     def close(self) -> None:
         self._store.close()
@@ -306,8 +321,10 @@ class ExperienceBase:
 
     def run_analyst(self, task_id: str | None = None) -> None:
         """Analyse the queued Task with id `task_id`, or every queued Task if None, one at a time
-        in the order queued: record the Objective Metric values of each Task's selected Goals in
-        force, computed from its Trace, in the Data Packages.
+        in the order queued: record the Metric values of each Task's selected Goals in force in the
+        Data Packages. Objective Metric values are computed from the Task's Trace; Judged Metric
+        values are assessed against their rubric, from the Trace and Evidence Pack, by the judge
+        each Metric's definition names, and record the model that actually produced them.
 
         The detached worker a Task's end starts runs this for that Task; the scheduled timer runs
         it for every queued Task, retrying work a worker did not finish (ADR-0004). A Task reopened
@@ -317,8 +334,16 @@ class ExperienceBase:
         A Task leaves the queue only once its analysis completes, so a worker that dies mid-way
         leaves it for the next run. If a Task's analysis fails, the other queued Tasks are still
         analysed, the failed one stays queued, and AnalysisFailedError names it.
+
+        Each Task's analysis, completed or failed, is recorded as an Analyst run with the tokens it
+        used and their cost (`analyst_runs`).
         """
         self._analyst.run(task_id)
+
+    def analyst_runs(self) -> list[AnalystRun]:
+        """Every Analyst run, one analysis of one Task, in the order run: whether it completed and
+        the tokens it used, with their cost, per model actually used."""
+        return self._analyst.runs()
 
     # Harness Adapter capabilities
 
@@ -475,15 +500,30 @@ class ExperienceBase:
 
 
 def open_experience_base(
-    path: Path | str, *, clock: Clock = utc_now, start_analyst: StartAnalyst | None = None
+    path: Path | str,
+    *,
+    clock: Clock = utc_now,
+    start_analyst: StartAnalyst | None = None,
+    foundation_models: Iterable[FoundationModel] | None = None,
 ) -> ExperienceBase:
     """Open (creating if needed) the Experience Base stored in the SQLite database at `path`.
 
     `clock` is where the core reads the current time, such as when a Task ends; tests pass a fake.
     `start_analyst` starts the Analyst for a Task that has just ended; by default it starts a
-    detached worker process on this database.
+    detached worker process on this database. `foundation_models` are the adapters the Experience
+    Factory's LLM steps call, one per provider; by default the Anthropic adapter, which reads its
+    credentials from the environment only when first called (ADR-0005).
     """
     path = Path(path)
     if start_analyst is None:
         start_analyst = detached_analyst_worker(path)
-    return ExperienceBase(SqliteStore(path), clock=clock, start_analyst=start_analyst)
+    if foundation_models is None:
+        from experience_factory.anthropic_adapter import AnthropicFoundationModel
+
+        foundation_models = [AnthropicFoundationModel()]
+    return ExperienceBase(
+        SqliteStore(path),
+        clock=clock,
+        start_analyst=start_analyst,
+        foundation_models=foundation_models,
+    )

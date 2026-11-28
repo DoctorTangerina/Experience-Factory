@@ -1,7 +1,7 @@
 """Test harness: every core test drives the core public API, opened on a fresh database.
 
 The Experience Base is the one the core opens, plus the test-only way to arrange Packages in it
-(see `tests/support.py`).
+(see `tests/support.py`). Its only foundation model is the deterministic fake (`fake_model`).
 
 Ending a Task on an Experience Base from `open_experience_base` starts a detached Analyst worker
 process. Only tests marked `detached_worker` let it start; in every other test the queued Task
@@ -17,6 +17,7 @@ from experience_factory import Goal, core
 from experience_factory.analysis_worker import StartAnalyst
 from tests.support import (
     ArrangeableExperienceBase,
+    FakeFoundationModel,
     FakeHarnessAdapter,
     define_goal,
     open_arrangeable_experience_base,
@@ -29,8 +30,15 @@ def db_path(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def experience_base(db_path: Path) -> Iterator[ArrangeableExperienceBase]:
-    with open_arrangeable_experience_base(db_path) as opened:
+def fake_model() -> FakeFoundationModel:
+    return FakeFoundationModel()
+
+
+@pytest.fixture
+def experience_base(
+    db_path: Path, fake_model: FakeFoundationModel
+) -> Iterator[ArrangeableExperienceBase]:
+    with open_arrangeable_experience_base(db_path, foundation_models=[fake_model]) as opened:
         yield opened
 
 

@@ -12,7 +12,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from datetime import datetime, timedelta
 
-    from experience_factory.analyst import QueuedAnalysis
+    from experience_factory.analyst import AnalystRun, QueuedAnalysis
     from experience_factory.data_packages import Characterization, DataPackageRecord
     from experience_factory.evidence_packs import EvidencePack
     from experience_factory.gqm import (
@@ -130,6 +130,10 @@ class DataPackageStore(Protocol):
         judged_by_model: str | None,
     ) -> None: ...
 
+    def has_metric_value(self, task_id: str, metric_id: str, metric_version: int) -> bool:
+        """Whether the Task has a value recorded for this Metric version."""
+        ...
+
     def list_data_package_records(self) -> list[DataPackageRecord]:
         """Every recorded Metric value with its context, in the order recorded."""
         ...
@@ -176,6 +180,14 @@ class AnalysisStore(Protocol):
 
     def selected_goal_ids(self, task_id: str) -> list[str]:
         """The ids of the Goals the Task's start selected, in order; none if it has no start."""
+        ...
+
+    def add_analyst_run(self, run: AnalystRun) -> None:
+        """Store `run` after every Analyst run stored before it."""
+        ...
+
+    def analyst_runs(self) -> list[AnalystRun]:
+        """Every stored Analyst run, in the order stored."""
         ...
 
 
