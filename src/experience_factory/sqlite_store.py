@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 
+from experience_factory.analyst import QueuedAnalysis
 from experience_factory.data_packages import (
     AttributeValue,
     Characterization,
@@ -75,7 +76,7 @@ _APPROVED = ApprovalState.APPROVED.value
 _GOAL_COLUMNS = "id, version, purpose, issue, object, viewpoint"
 _METRIC_COLUMNS = (
     "id, version, question_id, name, definition, kind, rubric,"
-    " judge_provider, judge_model, judge_effort"
+    " judge_provider, judge_model, judge_effort, computation"
 )
 
 _TASK_COLUMNS = "id, project, work_item, state"
@@ -123,6 +124,7 @@ CREATE TABLE IF NOT EXISTS metrics (
     judge_provider   TEXT,
     judge_model      TEXT,
     judge_effort     TEXT,
+    computation      TEXT,
     state            TEXT    NOT NULL CHECK (state IN ('proposed', 'approved', 'rejected')),
     seq              INTEGER NOT NULL,
     PRIMARY KEY (id, version),
@@ -224,6 +226,14 @@ CREATE TABLE IF NOT EXISTS retained_trace_spans (
     number     INTEGER NOT NULL,
     event_json TEXT    NOT NULL,
     PRIMARY KEY (task_id, number)
+);
+
+-- The Tasks queued for the Analyst: a Task is queued, atomically, each time it ends, and leaves
+-- the queue once analysed. seq orders the queue and tells each end apart, so an analysis of an
+-- earlier end does not dequeue a later one.
+CREATE TABLE IF NOT EXISTS analysis_queue (
+    task_id TEXT    NOT NULL PRIMARY KEY REFERENCES task_boundaries (id),
+    seq     INTEGER NOT NULL
 );
 
 -- Each Task's Evidence Pack, as submitted by its Harness Adapter: at most one per Task.
@@ -445,7 +455,7 @@ class SqliteStore:
         definition = metric.definition
         self._conn.execute(
             f"INSERT INTO metrics ({_METRIC_COLUMNS}, question_version, state, seq)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 metric.id,
                 metric.version,
@@ -455,6 +465,7 @@ class SqliteStore:
                 definition.kind.value,
                 definition.rubric,
                 *definition.judge_parts(),
+                definition.computation,
                 question_version,
                 state.value,
                 seq,
@@ -717,7 +728,31 @@ class SqliteStore:
                     " ON CONFLICT (task_id) DO UPDATE SET ended_at = excluded.ended_at",
                     (task_id, ended_at.isoformat()),
                 )
+                self._conn.execute(
+                    "INSERT INTO analysis_queue (task_id, seq) VALUES (?, ?)"
+                    " ON CONFLICT (task_id) DO UPDATE SET seq = excluded.seq",
+                    (task_id, self._next_seq("analysis_queue")),
+                )
         return changed > 0
+
+    # The analysis queue
+
+    def queued_for_analysis(self) -> list[QueuedAnalysis]:
+        rows = self._conn.execute("SELECT task_id, seq FROM analysis_queue ORDER BY seq").fetchall()
+        return [QueuedAnalysis(task_id=row["task_id"], ticket=row["seq"]) for row in rows]
+
+    def remove_from_analysis_queue(self, queued: QueuedAnalysis) -> None:
+        with self._conn:
+            self._conn.execute(
+                "DELETE FROM analysis_queue WHERE task_id = ? AND seq = ?",
+                (queued.task_id, queued.ticket),
+            )
+
+    def selected_goal_ids(self, task_id: str) -> list[str]:
+        rows = self._conn.execute(
+            "SELECT goal_id FROM task_goals WHERE task_id = ? ORDER BY position", (task_id,)
+        ).fetchall()
+        return [row["goal_id"] for row in rows]
 
     def find_task(self, task_id: str) -> Task | None:
         row = self._conn.execute(
@@ -1032,6 +1067,10 @@ def _metric_from(row: sqlite3.Row) -> Metric:
         question_id=row["question_id"],
         name=row["name"],
         definition=MetricDefinition(
-            text=row["definition"], kind=MetricKind(row["kind"]), rubric=row["rubric"], judge=judge
+            text=row["definition"],
+            kind=MetricKind(row["kind"]),
+            rubric=row["rubric"],
+            judge=judge,
+            computation=row["computation"],
         ),
     )

@@ -1,7 +1,7 @@
 """Command-line entry point. A thin shell over the core public API; it holds no rules of its own.
 
 How humans define and approve GQM plan elements is still open (docs/pending-decisions.md),
-so for now the CLI only inspects the plan and exports Data Packages.
+so for now the CLI inspects the plan, exports Data Packages and runs the Analyst.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from experience_factory.analyst import AnalysisFailedError
 from experience_factory.core import open_experience_base
 
 
@@ -40,6 +41,16 @@ def _build_parser() -> argparse.ArgumentParser:
         "export", help="export every Data Package record to a Parquet file"
     )
     export.add_argument("output", type=Path, help="path of the Parquet file to write")
+    analyst = commands.add_parser("analyst", help="run the Analyst over finished Tasks")
+    analyst_commands = analyst.add_subparsers(dest="analyst_command", required=True)
+    run = analyst_commands.add_parser(
+        "run",
+        help="analyse the Tasks queued for the Analyst (what the detached worker and the"
+        " scheduled run do)",
+    )
+    run.add_argument(
+        "--task", default=None, help="analyse only this Task, if queued (default: every one)"
+    )
     return parser
 
 
@@ -71,6 +82,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         output: Path = args.output
         with open_experience_base(db) as experience_base:
             experience_base.export_data_packages(output)
+    elif args.command == "analyst" and args.analyst_command == "run":
+        return _run_analyst(db, args.task)
+    return 0
+
+
+def _run_analyst(db: Path, task: str | None) -> int:
+    """Analyse the queued Tasks. Report each Task whose analysis failed, which stays queued for the
+    next run, and exit non-zero so the scheduled timer's log shows the failure."""
+    with open_experience_base(db) as experience_base:
+        try:
+            experience_base.run_analyst(task)
+        except AnalysisFailedError as failed:
+            for task_id, error in failed.failures.items():
+                print(f"analysis of Task {task_id} failed: {error!r}", file=sys.stderr)
+            return 1
     return 0
 
 

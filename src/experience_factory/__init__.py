@@ -1,5 +1,6 @@
 """Experience Factory: long-term memory for LLM-based agents after Basili's Experience Factory."""
 
+from experience_factory.analyst import AnalysisFailedError
 from experience_factory.clock import Clock
 from experience_factory.core import ExperienceBase, open_experience_base
 from experience_factory.data_packages import (
@@ -46,6 +47,7 @@ from experience_factory.gqm import (
     MissingJudgeError,
     MissingRubricError,
     Question,
+    UnknownComputationError,
     UnknownElementError,
 )
 from experience_factory.harness_adapters import (
@@ -86,6 +88,7 @@ from experience_factory.traces import (
 )
 
 __all__ = [
+    "AnalysisFailedError",
     "ApplicabilityScope",
     "ApprovalStateError",
     "AttributeValue",
@@ -153,6 +156,7 @@ __all__ = [
     "TraceSegment",
     "TraceSpan",
     "UnapprovedMetricError",
+    "UnknownComputationError",
     "UnknownElementError",
     "UnknownPackageError",
     "UnknownTaskError",

@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from datetime import datetime, timedelta
 
+    from experience_factory.analyst import QueuedAnalysis
     from experience_factory.data_packages import Characterization, DataPackageRecord
     from experience_factory.evidence_packs import EvidencePack
     from experience_factory.gqm import (
@@ -156,11 +157,25 @@ class TaskStore(Protocol):
 
     def end_task(self, task_id: str, *, ended_at: datetime) -> bool:
         """End the Task with id `task_id` at `ended_at` if it is open, replacing the time it last
-        ended if it was reopened; say if it was open."""
+        ended if it was reopened, and queue it for the Analyst, atomically; say if it was open."""
         ...
 
     def find_task(self, task_id: str) -> Task | None:
         """The Task with id `task_id`, or None if there is none."""
+        ...
+
+
+class AnalysisStore(Protocol):
+    def queued_for_analysis(self) -> list[QueuedAnalysis]:
+        """The Tasks queued for the Analyst, in the order they were last queued."""
+        ...
+
+    def remove_from_analysis_queue(self, queued: QueuedAnalysis) -> None:
+        """Take the Task out of the analysis queue, unless it was queued again since `queued`."""
+        ...
+
+    def selected_goal_ids(self, task_id: str) -> list[str]:
+        """The ids of the Goals the Task's start selected, in order; none if it has no start."""
         ...
 
 
@@ -254,6 +269,7 @@ class Store(
     GqmStore,
     DataPackageStore,
     TaskStore,
+    AnalysisStore,
     HarnessAdapterStore,
     TraceStore,
     TraceRetentionStore,

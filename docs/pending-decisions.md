@@ -45,7 +45,32 @@ Carried over from #15 (BS-002). A Harness Adapter submits a Task's Evidence Pack
 
 A Task that ended can be reopened (#69), possibly after the Analyst analysed it and the Packager started packaging its Lessons Learned. Proposed direction, not yet decided: the Analyst analyses the whole Task again each time it ends, earlier Lessons Learned are kept, and the Packager supersedes any the new analysis replaces.
 
+Interim rule (#17): every end queues the Task for the Analyst again, a queued Task that is reopened before its analysis waits until it ends again, and a re-analysis records only the Metric values the Task does not have yet, so values from an earlier analysis are kept.
+
 **Blocks:** Analyst handling of reopened Tasks (Analyst spec).
+
+## Organization Goals in analysis
+
+A Task's start selects only Project Goals (#9), and the Analyst answers the Questions of the Task's selected Goals (#17), so Organization Goals' Metrics are never extracted. Organization Goals "apply to every Project in the Organization" (CONTEXT.md), which suggests every Task should be measured against them. Options raised so far: the Analyst also answers every Organization Goal in force for each Task; or the Advisor may select Organization Goals for a Task.
+
+**Blocks:** extracting Organization Goal Metrics, and with it the default Organization Goals.
+
+## Long-lived processes reading an old snapshot
+
+Found in #17. `SqliteStore` keeps its connection in transaction mode (`autocommit=False`), so Python keeps a transaction open even after a commit. Once an `ExperienceBase` has read from the database, it keeps reading that same snapshot until its next write, and never sees what other processes have written since. Each short-lived CLI invocation or hook is unaffected. A long-lived process is not: the detached-worker test in #17 had to poll through fresh connections to see the worker's result. Options raised so far: end the read transaction after every public operation; open the connection in autocommit mode and wrap only writes in explicit transactions; or open a connection per operation.
+
+**Blocks:** the MCP pull server (ADR-0004: the stdio process the harness spawns, #41), and any other long-lived process that reads what workers or other sessions write.
+
+## Scheduled timer
+
+ADR-0004 decides there is a scheduled timer, a systemd user timer or cron, that runs the periodic Packager and retries failed work. What exists so far: `experience-factory analyst run` analyses every Task still queued, retrying work a detached worker did not finish (#17). It exits non-zero and names each Task whose analysis failed; those Tasks stay queued. Still undecided:
+- Who installs the timer: the Harness Adapter's installation (#39), a CLI command, or documentation the user follows.
+- How often it runs.
+- What it runs. The Packager run and `apply_trace_retention` have no CLI command yet. Options: one combined command (Analyst retries, the Packager, Trace retention), or one timer entry per job.
+- Platforms other than Linux (launchd on macOS, Task Scheduler on Windows).
+- What happens to a Task whose analysis fails on every run. Today it is retried on every run with no limit and no alert beyond the run's exit status.
+
+**Blocks:** retrying failed analysis, periodic Packager runs, and Trace retention in a real installation.
 
 ## Offline replay benchmark
 

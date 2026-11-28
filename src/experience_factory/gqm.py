@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import StrEnum
 
+from experience_factory.objective_metrics import is_known_computation
 from experience_factory.storage import GqmStore
 
 
@@ -29,6 +30,11 @@ class MissingJudgeError(GqmPlanError, ValueError):
 
 class IncompleteJudgeError(GqmPlanError, ValueError):
     """A judge was given a blank provider, model or effort."""
+
+
+class UnknownComputationError(GqmPlanError, ValueError):
+    """A Metric's definition names a computation the Analyst has no code for, so it could never be
+    measured."""
 
 
 class ApprovalStateError(GqmPlanError, ValueError):
@@ -113,23 +119,29 @@ class Judge:
 
 @dataclass(frozen=True)
 class MetricDefinition:
-    """A Metric's definition: its text, kind, rubric and judge taken together (CONTEXT.md, Metric).
+    """A Metric's definition: its text, kind, rubric, judge and computation taken together
+    (CONTEXT.md, Metric).
 
     Changing any of them changes the definition, and so creates a new version of the Metric. A
     Judged Metric must carry a non-blank rubric and a judge; an Objective Metric may carry either,
-    and they are kept but play no part in measuring it.
+    and they are kept but play no part in measuring it. `computation` is the id of the
+    deterministic code that measures an Objective Metric (see `objective_metrics`); an Objective
+    Metric without one is not extracted yet, and a Judged Metric's is kept but plays no part.
     """
 
     text: str
     kind: MetricKind
     rubric: str | None = None
     judge: Judge | None = None
+    computation: str | None = None
 
     def __post_init__(self) -> None:
         if self.kind is MetricKind.JUDGED and is_blank(self.rubric):
             raise MissingRubricError("a Judged Metric needs a rubric")
         if self.kind is MetricKind.JUDGED and self.judge is None:
             raise MissingJudgeError("a Judged Metric needs a judge")
+        if self.computation is not None and not is_known_computation(self.computation):
+            raise UnknownComputationError(f"no computation with id {self.computation!r}")
 
     def judge_parts(self) -> tuple[str | None, str | None, str | None]:
         """The judge's provider, model and effort, or three Nones when there is no judge."""
