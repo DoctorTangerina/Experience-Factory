@@ -3,6 +3,8 @@ separate worker process and records Objective Metric values computed from the Ta
 Data Packages. Driven through the core public API, the way a Harness Adapter, the detached worker
 and the scheduled timer would."""
 
+import subprocess
+import sys
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -10,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from experience_factory import (
+    AnalysisFailedError,
     Claim,
     ClaimStatus,
     EvidenceItem,
@@ -466,3 +469,120 @@ def test_changing_a_metrics_computation_creates_a_new_version_that_names_it(
     assert redefined.version == 2
     [held] = experience_base.metrics_in_force(question.id)
     assert (held.version, held.definition.computation) == (2, TOOL_CALLS)
+
+
+# Crash recovery: a worker that dies or fails leaves its Task queued for the scheduled run
+
+
+_WORKER_DYING_AFTER_FIRST_VALUE = """
+import os
+import sys
+from pathlib import Path
+
+from experience_factory.core import ExperienceBase
+from experience_factory.sqlite_store import SqliteStore
+
+
+class DiesAfterFirstValue(SqliteStore):
+    recorded = False
+
+    def add_metric_value(self, *args, **kwargs):
+        if self.recorded:
+            os._exit(137)  # the process dies with no clean-up, as on SIGKILL or power loss
+        super().add_metric_value(*args, **kwargs)
+        self.recorded = True
+
+
+ExperienceBase(DiesAfterFirstValue(Path(sys.argv[1]))).run_analyst(sys.argv[2])
+"""
+
+
+def test_a_worker_that_dies_mid_analysis_leaves_the_task_for_the_scheduled_run(
+    db_path: Path,
+) -> None:
+    with open_arrangeable_experience_base(db_path) as experience_base:
+        adapter = FakeHarnessAdapter(experience_base)
+        goal = define_project_goal(experience_base, PROJECT, issue="wasted tool calls")
+        first = _tool_calls_metric(experience_base, goal)
+        effort = experience_base.add_question(goal.id, text="How much work does a Task take?")
+        second = experience_base.add_metric(
+            effort.id,
+            name="tool calls as effort",
+            definition="Number of tool calls in the Task's Trace, read as effort.",
+            kind=MetricKind.OBJECTIVE,
+            computation=TOOL_CALLS,
+        )
+        task = _started_task(experience_base, adapter, goal_ids=[goal.id])
+        adapter.hand_over(task, _segment(tool_calls=14))
+        adapter.end_task(task)
+
+    worker = subprocess.run(
+        [sys.executable, "-c", _WORKER_DYING_AFTER_FIRST_VALUE, str(db_path), task.id],
+        check=False,
+    )
+
+    assert worker.returncode == 137
+    with open_arrangeable_experience_base(db_path) as experience_base:
+        assert [r.metric.id for r in experience_base.data_package_records()] == [first.id]
+        assert experience_base.queued_for_analysis() == [task.id]
+
+        experience_base.run_analyst()
+
+        records = experience_base.data_package_records()
+        assert [(r.metric.id, r.value) for r in records] == [(first.id, 14), (second.id, 14)]
+        assert experience_base.queued_for_analysis() == []
+
+
+def _lose_trace_files(db_path: Path) -> None:
+    """Delete every stored Trace segment file, as a disk fault or a stray clean-up would. The files
+    live next to the database (ADR-0004)."""
+    for file in (db_path.parent / f"{db_path.stem}-traces").rglob("*"):
+        if file.is_file():
+            file.unlink()
+
+
+def _broken_and_healthy_tasks(
+    experience_base: ArrangeableExperienceBase, db_path: Path
+) -> tuple[Task, Task]:
+    """Two ended Tasks selecting a Goal with "tool calls per Task": the first one's Trace files are
+    lost, so its analysis fails; the second one has no Trace, so it measures 0."""
+    adapter = FakeHarnessAdapter(experience_base)
+    goal = define_project_goal(experience_base, PROJECT, issue="wasted tool calls")
+    _tool_calls_metric(experience_base, goal)
+    broken = _started_task(experience_base, adapter, goal_ids=[goal.id])
+    adapter.hand_over(broken, _segment(tool_calls=3))
+    healthy = _started_task(experience_base, adapter, goal_ids=[goal.id])
+    adapter.end_task(broken)
+    adapter.end_task(healthy)
+    _lose_trace_files(db_path)
+    return broken, healthy
+
+
+def test_a_task_whose_analysis_fails_stays_queued_without_holding_up_the_others(
+    db_path: Path,
+) -> None:
+    with open_arrangeable_experience_base(db_path) as experience_base:
+        broken, healthy = _broken_and_healthy_tasks(experience_base, db_path)
+
+        with pytest.raises(AnalysisFailedError) as failed:
+            experience_base.run_analyst()
+
+        assert list(failed.value.failures) == [broken.id]
+        records = experience_base.data_package_records()
+        assert [(r.task_id, r.value) for r in records] == [(healthy.id, 0)]
+        assert experience_base.queued_for_analysis() == [broken.id]
+
+
+def test_the_cli_reports_tasks_whose_analysis_failed_and_exits_non_zero(
+    db_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with open_arrangeable_experience_base(db_path) as experience_base:
+        broken, healthy = _broken_and_healthy_tasks(experience_base, db_path)
+
+    exit_code = main(["--db", str(db_path), "analyst", "run"])
+
+    assert exit_code == 1
+    assert broken.id in capsys.readouterr().err
+    with open_arrangeable_experience_base(db_path) as experience_base:
+        assert experience_base.queued_for_analysis() == [broken.id]
+        assert [r.task_id for r in experience_base.data_package_records()] == [healthy.id]

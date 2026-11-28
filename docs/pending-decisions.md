@@ -55,6 +55,32 @@ A Task's start selects only Project Goals (#9), and the Analyst answers the Ques
 
 **Blocks:** extracting Organization Goal Metrics, and with it the default Organization Goals.
 
+## Recording the Objective Metric computation decision
+
+Decided in #17 (by the user, while implementing): an Objective Metric names the built-in computation that measures it by an id in its definition (`trace.tool_calls`), changing the id creates a new Metric version, and an unknown id is refused. So far this is recorded only in CONTEXT.md (Metric, Objective Metric) and the code. No ADR or spec records it, and #1 (GQM plan) describes a Metric's definition through its kind, rubric and judge without mentioning a computation. Still open:
+- Where it is recorded: an ADR, or an update to spec #1 and #3.
+- What happens when the code behind an id changes. The id is part of the definition, but the code it names is not, so changing that code would silently change what existing Metrics measure, against "changing a Metric's definition creates a new Metric". Options raised so far: versioned ids (`trace.tool_calls@1`); a published computation's code never changes (a change means a new id); or each value records the version of the code that computed it.
+- Who adds computations and how they are reviewed. Today adding one is a code change to `objective_metrics.py`.
+
+**Blocks:** adding further computations; changing an existing computation's code.
+
+## Long-lived processes reading an old snapshot
+
+Found in #17. `SqliteStore` keeps its connection in transaction mode (`autocommit=False`), so Python keeps a transaction open even after a commit. Once an `ExperienceBase` has read from the database, it keeps reading that same snapshot until its next write, and never sees what other processes have written since. Each short-lived CLI invocation or hook is unaffected. A long-lived process is not: the detached-worker test in #17 had to poll through fresh connections to see the worker's result. Options raised so far: end the read transaction after every public operation; open the connection in autocommit mode and wrap only writes in explicit transactions; or open a connection per operation.
+
+**Blocks:** the MCP pull server (ADR-0004: the stdio process the harness spawns, #41), and any other long-lived process that reads what workers or other sessions write.
+
+## Scheduled timer
+
+ADR-0004 decides there is a scheduled timer, a systemd user timer or cron, that runs the periodic Packager and retries failed work. What exists so far: `experience-factory analyst run` analyses every Task still queued, retrying work a detached worker did not finish (#17). It exits non-zero and names each Task whose analysis failed; those Tasks stay queued. Still undecided:
+- Who installs the timer: the Harness Adapter's installation (#39), a CLI command, or documentation the user follows.
+- How often it runs.
+- What it runs. The Packager run and `apply_trace_retention` have no CLI command yet. Options: one combined command (Analyst retries, the Packager, Trace retention), or one timer entry per job.
+- Platforms other than Linux (launchd on macOS, Task Scheduler on Windows).
+- What happens to a Task whose analysis fails on every run. Today it is retried on every run with no limit and no alert beyond the run's exit status.
+
+**Blocks:** retrying failed analysis, periodic Packager runs, and Trace retention in a real installation.
+
 ## Offline replay benchmark
 
 ADR-0002 keeps offline replay as a complement to Holdouts. Open questions: which past Tasks form the benchmark, how a Task is replayed (environment snapshot, frozen repository revision), and how replay Outcomes are compared with live ones.

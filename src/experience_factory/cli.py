@@ -12,6 +12,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from experience_factory.analyst import AnalysisFailedError
 from experience_factory.core import open_experience_base
 
 
@@ -82,9 +83,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         with open_experience_base(db) as experience_base:
             experience_base.export_data_packages(output)
     elif args.command == "analyst" and args.analyst_command == "run":
-        task: str | None = args.task
-        with open_experience_base(db) as experience_base:
+        return _run_analyst(db, args.task)
+    return 0
+
+
+def _run_analyst(db: Path, task: str | None) -> int:
+    """Analyse the queued Tasks. Report each Task whose analysis failed, which stays queued for the
+    next run, and exit non-zero so the scheduled timer's log shows the failure."""
+    with open_experience_base(db) as experience_base:
+        try:
             experience_base.run_analyst(task)
+        except AnalysisFailedError as failed:
+            for task_id, error in failed.failures.items():
+                print(f"analysis of Task {task_id} failed: {error!r}", file=sys.stderr)
+            return 1
     return 0
 
 

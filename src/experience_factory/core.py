@@ -313,6 +313,10 @@ class ExperienceBase:
         it for every queued Task, retrying work a worker did not finish (ADR-0004). A Task reopened
         since it was queued stays queued until it ends again. A Task analysed before keeps the
         Metric values already recorded for it.
+
+        A Task leaves the queue only once its analysis completes, so a worker that dies mid-way
+        leaves it for the next run. If a Task's analysis fails, the other queued Tasks are still
+        analysed, the failed one stays queued, and AnalysisFailedError names it.
         """
         self._analyst.run(task_id)
 
