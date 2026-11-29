@@ -77,7 +77,7 @@ Decision guidance about how to conduct work: when to plan, when to ask the human
 A validated dataset of per-Task Metric values with their Characterization and Goals. It is never given to Project Agents.
 
 **Lesson Learned**:
-The entry state of a Package: a lesson the Analyst proposed and the Packager admitted, but nobody has validated yet, with a tentative package type. It must be linked to at least one Goal, to its evidence and to the Characterization it came from. Only Project Agents in the Project it came from can see it.
+The entry state of a Package: a lesson the Analyst proposed and the Packager admitted, but nobody has validated yet, with a tentative package type: Product, Process, Tool or Management, the types an LLM writes (ADR-0012). It must be linked to at least one Goal, to its evidence and to the Characterization it came from. Only Project Agents in the Project it came from can see it.
 _Avoid_: Insight, memory, note
 
 **Candidate Package**:
@@ -101,7 +101,7 @@ _Avoid_: Tags, filter, context
 The list of titles and one-line summaries of next-best matching Packages that the Advisor gives a Project Agent alongside the full Packages it pushes, so the agent can pull more on demand.
 
 **Trace**:
-The record of what a Project Agent did during a Task, captured by its harness and converted by the Harness Adapter into a harness-neutral form. Traces are kept only for a per-Project retention window, counted from the Task's most recent end; an open Task's Trace is kept whole, and so are the Traces of a Project that has not set a window. After it, only the extracted Metrics, the Evidence Pack and the spans cited by live (not Retired or Superseded) Lessons Learned or Packages survive, and a kept span goes once nothing live cites it.
+The record of what a Project Agent did during a Task, captured by its harness and converted by the Harness Adapter into a harness-neutral form. Traces are kept only for a per-Project retention window, counted from the Task's most recent end; an open Task's Trace is kept whole, and so are the Traces of a Project that has not set a window. After it, only the extracted Metrics, the Evidence Pack and the spans cited by live (not Retired or Superseded) Lessons Learned or Packages, or by the Analyst's Lesson Learned proposals awaiting admission, survive, and a kept span goes once nothing live and no proposal awaiting admission cites it.
 _Avoid_: Log, transcript, episode
 
 **Evidence Pack**:
