@@ -27,6 +27,7 @@ from experience_factory.gqm import (
     MetricKind,
     Question,
 )
+from experience_factory.gqm_proposals import GqmProposal
 from experience_factory.harness_adapters import (
     HarnessAdapters,
     HarnessCapabilities,
@@ -232,6 +233,11 @@ class ExperienceBase:
         """Reject the proposed Metric with id `metric_id`. It is never in force."""
         self._plan.change_approval_state(GqmElement.METRIC, metric_id, ApprovalState.REJECTED)
 
+    def approval_state(self, element: GqmElement, element_id: str) -> ApprovalState:
+        """Where the GQM plan element `element` with id `element_id` stands: proposed, approved,
+        rejected or retired (only Goals are retired). Only approved elements are in force."""
+        return self._plan.approval_state(element, element_id)
+
     def metrics_in_force(self, question_id: str) -> list[Metric]:
         """The Metrics in force for the Question with id `question_id`, at their latest versions
         in the order added: the approved ones, and none unless the Question and its Goal are in
@@ -410,6 +416,21 @@ class ExperienceBase:
         for the Packager to admit them (ADR-0001).
         """
         return self._analyst.lesson_learned_proposals(task_id)
+
+    def gqm_proposals(self, task_id: str) -> list[GqmProposal]:
+        """The Questions and Metrics the Analyst proposed to the GQM plan from the Task with id
+        `task_id`, in the order proposed. Each completed analysis of the Task adds its own
+        proposals; none is ever removed.
+
+        Each proposal is one Metric for a Question in force of the Task's selected Goals in force,
+        or a new Question for one of those Goals with at least one Metric, as proposed. It carries
+        the pattern the Analyst found, the Trace spans and Evidence Pack claims it rests on (at
+        least one) and the model that proposed it. Its elements are in the GQM plan as proposed
+        and not in force until a human approves them (`approval_state`, `approve_metric`,
+        `approve_question`). Nothing is proposed without a model set for the GQM proposal step,
+        whose model is also the judge of a proposed Judged Metric (ADR-0013).
+        """
+        return self._analyst.gqm_proposals(task_id)
 
     def claim_trace_mismatches(self, task_id: str) -> list[ClaimTraceMismatch]:
         """The claim/Trace mismatches the Analyst recorded for the Task with id `task_id`, in the

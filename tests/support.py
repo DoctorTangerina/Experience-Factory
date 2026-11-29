@@ -209,7 +209,8 @@ class FakeFoundationModel:
     """A deterministic foundation model at the boundary (ADR-0005), for provider `FAKE_PROVIDER`.
 
     Every request gets `answer`, or `outcome_answer` if its output schema asks for a rating (an
-    Outcome assessment), or `lesson_answer` if it asks for lessons (a Lesson Learned proposal),
+    Outcome assessment), or `lesson_answer` if it asks for lessons (a Lesson Learned proposal), or
+    `gqm_answer` if it asks for Questions (a GQM proposal),
     from the model the request names unless `served_by` names another (as a provider's refusal
     fallback would), using `input_tokens` and `output_tokens`. It prices usage at
     $1 per million input tokens and $2 per million output tokens, except for a model named
@@ -227,6 +228,7 @@ class FakeFoundationModel:
             "evidence": ["span 2"],
         }
         self.lesson_answer: dict[str, JsonValue] = {"lessons": []}
+        self.gqm_answer: dict[str, JsonValue] = {"metrics": [], "questions": []}
         self.served_by: str | None = None
         self.input_tokens = 500
         self.output_tokens = 50
@@ -238,6 +240,8 @@ class FakeFoundationModel:
             output = self.outcome_answer
         elif "lessons" in asks_for:
             output = self.lesson_answer
+        elif "questions" in asks_for:
+            output = self.gqm_answer
         else:
             output = self.answer
         return ModelResponse(

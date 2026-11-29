@@ -26,6 +26,7 @@ if TYPE_CHECKING:
         MetricDefinition,
         Question,
     )
+    from experience_factory.gqm_proposals import GqmProposal
     from experience_factory.harness_adapters import HarnessCapability
     from experience_factory.lessons import LessonLearnedProposal
     from experience_factory.outcomes import (
@@ -88,6 +89,16 @@ class GqmStore(Protocol):
     def list_project_goals_in_force(self, project: str) -> list[Goal]:
         """The project's approved Project Goals with their approved Questions and Metrics, each at
         its latest version and in the order added."""
+        ...
+
+    def list_question_texts(self, goal_id: str) -> list[str]:
+        """The texts of every Question of the Goal with id `goal_id`, at their latest versions, in
+        any approval state."""
+        ...
+
+    def list_metric_names(self, question_id: str) -> list[str]:
+        """The names of every Metric of the Question with id `question_id`, in any approval
+        state."""
         ...
 
     def list_metrics_in_force(self, question_id: str) -> list[Metric]:
@@ -210,7 +221,14 @@ class LessonProposalStore(Protocol):
         ...
 
 
-class AnalysisStore(StepModelStore, OutcomeStore, LessonProposalStore, Protocol):
+class GqmProposalStore(Protocol):
+    def gqm_proposals(self, task_id: str) -> list[GqmProposal]:
+        """The stored GQM proposals of the Task with id `task_id`, in the order stored, each with
+        its Question and Metrics as proposed."""
+        ...
+
+
+class AnalysisStore(StepModelStore, OutcomeStore, LessonProposalStore, GqmProposalStore, Protocol):
     def add_analysis_findings(
         self,
         task_id: str,
@@ -219,11 +237,14 @@ class AnalysisStore(StepModelStore, OutcomeStore, LessonProposalStore, Protocol)
         assessments: Sequence[GoalAssessment] | None,
         signals_considered: int,
         lessons: Sequence[LessonLearnedProposal],
+        gqm_proposals: Sequence[GqmProposal],
     ) -> None:
         """Store what one analysis of the Task found last, all at once: the Task's next Outcome
         revision, holding `assessments` in order and taking into account the Task's first
-        `signals_considered` downstream signals (no revision if `assessments` is None), and the
-        Lesson Learned proposals `lessons` after the Task's earlier ones."""
+        `signals_considered` downstream signals (no revision if `assessments` is None), the
+        Lesson Learned proposals `lessons` after the Task's earlier ones, and the GQM proposals
+        `gqm_proposals` after the Task's earlier ones, their Questions and Metrics entering the GQM
+        plan as proposed."""
         ...
 
     def task_characterization(self, task_id: str) -> Characterization | None:

@@ -41,7 +41,7 @@ The synchronous, read-only Experience Factory role at Task start. It characteriz
 _Avoid_: Retriever, recommender
 
 **Analyst**:
-The Experience Factory role that examines one finished Task. It extracts Metrics by answering Questions over the Trace and Evidence Pack, assesses the Outcome, and proposes Lessons Learned.
+The Experience Factory role that examines one finished Task. It extracts Metrics by answering Questions over the Trace and Evidence Pack, assesses the Outcome, proposes Lessons Learned, and proposes Questions and Metrics for what the GQM plan cannot measure yet, which a human approves (ADR-0013).
 _Avoid_: Reflector, reviewer
 
 **Packager**:

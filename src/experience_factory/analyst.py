@@ -15,14 +15,15 @@ Each analysis of a Task is an Analyst run, recorded with the tokens it used and 
 
 Analysing a Task also checks each claim of its Evidence Pack against its Trace, and records the
 claim/Trace mismatches it finds (`claim_cross_check`). Last, it assesses the Task's Outcome per
-selected Goal in force (`outcomes`), with the model the Organization configured for that step,
-then proposes Lessons Learned that serve those Goals (`lessons`), with the model configured for
-that step; a step with no model configured is not run. The Outcome's next revision and the
-proposals are recorded together, after everything else, so a failed analysis records neither. A
-downstream signal, such as a revert, queues the Task again, so its re-analysis revises the Outcome
-and proposes again, keeping the earlier proposals. Both steps run even on a Trace retention has
-reduced, from what was kept: the retained spans, the Evidence Pack, the Metric values, the
-mismatches and the previous revision.
+selected Goal in force (`outcomes`), proposes Questions and Metrics for what those Goals' Metrics
+cannot measure yet (`gqm_proposals`), and proposes Lessons Learned that serve those Goals
+(`lessons`), each with the model the Organization configured for that step; a step with no model
+configured is not run. The Outcome's next revision and both kinds of proposal are recorded
+together, after everything else, so a failed analysis records none of them. A downstream signal,
+such as a revert, queues the Task again, so its re-analysis revises the Outcome and proposes
+again, keeping the earlier proposals. These steps run even on a Trace retention has reduced, from
+what was kept: the retained spans, the Evidence Pack, the Metric values, the mismatches and the
+previous revision.
 
 How a Task reopened after its analysis is analysed again is not decided yet
 (docs/pending-decisions.md). For now every end queues the Task, and its analysis records only the
@@ -45,6 +46,14 @@ from experience_factory.data_packages import DuplicateValueError
 from experience_factory.evidence_packs import encode_pack
 from experience_factory.foundation_model import ModelRequest
 from experience_factory.gqm import MetricKind
+from experience_factory.gqm_proposals import (
+    GQM_INSTRUCTIONS,
+    GQM_SCHEMA,
+    GqmProposal,
+    TakenNames,
+    candidate_gqm_proposals,
+    screen_gqm_proposal,
+)
 from experience_factory.lessons import (
     PROPOSABLE_TYPES,
     CandidateLesson,
@@ -238,6 +247,10 @@ class Analyst:
         require_task(self._tasks, task_id)
         return self._store.lesson_learned_proposals(task_id)
 
+    def gqm_proposals(self, task_id: str) -> list[GqmProposal]:
+        require_task(self._tasks, task_id)
+        return self._store.gqm_proposals(task_id)
+
     def report_downstream_signal(
         self, task_id: str, kind: DownstreamSignalKind, reference: str
     ) -> None:
@@ -283,6 +296,7 @@ class Analyst:
         goals = [(goal, in_force_by_id[goal.id]) for goal in selected if goal.id in in_force_by_id]
         signals = self._store.downstream_signals(task.id)
         assessments = self._assess_outcome(task, goals, evidence, signals, tally)
+        gqm_proposals = self._propose_gqm(task, goals, evidence, signals, assessments, tally)
         lessons = self._propose_lessons(task, goals, evidence, signals, assessments, tally)
         # Written last and all at once, so a failed analysis leaves no partial findings.
         self._store.add_analysis_findings(
@@ -291,6 +305,7 @@ class Analyst:
             assessments=assessments,
             signals_considered=len(signals),
             lessons=lessons,
+            gqm_proposals=gqm_proposals,
         )
 
     def _assess_outcome(
@@ -355,9 +370,7 @@ class Analyst:
             on_spend=tally.add,
         )
         selected_by_id = {selected.id: selected for selected, _ in goals}
-        citable = [span.reference for span in evidence.trace.spans]
-        if evidence.evidence_pack is not None:
-            citable += [claim_reference(task.id, c.id) for c in evidence.evidence_pack.claims]
+        citable = _citable(task, evidence)
         proposed_at = self._clock()
         lessons: list[LessonLearnedProposal] = []
         for candidate in _candidate_lessons(completion.output):
@@ -379,6 +392,82 @@ class Analyst:
             )
         return lessons
 
+    def _propose_gqm(
+        self,
+        task: Task,
+        goals: list[tuple[Goal, Goal]],
+        evidence: TaskEvidence,
+        signals: list[DownstreamSignal],
+        assessments: list[GoalAssessment] | None,
+        tally: _UsageTally,
+    ) -> list[GqmProposal]:
+        """The Questions and Metrics this analysis proposes to the GQM plan: the model's
+        candidates that, once screened (`screen_gqm_proposal`), target the Task's selected Goals in
+        force and rest on evidence. None without the GQM proposal step's model or without Goals."""
+        model = self._store.step_model(ExperienceFactoryStep.GQM_PROPOSAL)
+        if model is None or not goals:
+            return []
+        completion = self._foundation_models.complete(
+            model.provider,
+            self._gqm_request(task, goals, model, evidence, signals, assessments),
+            on_spend=tally.add,
+        )
+        in_force_by_id = {in_force.id: in_force for _, in_force in goals}
+        citable = _citable(task, evidence)
+        taken = TakenNames(
+            metric_names={
+                question.id: self._plan.metric_names(question.id)
+                for goal in in_force_by_id.values()
+                for question in goal.questions
+            },
+            question_texts={
+                goal_id: self._plan.question_texts(goal_id) for goal_id in in_force_by_id
+            },
+        )
+        proposed_at = self._clock()
+        proposals: list[GqmProposal] = []
+        for candidate in candidate_gqm_proposals(completion.output):
+            kept = screen_gqm_proposal(candidate, in_force_by_id, citable, taken, judge=model)
+            if kept is None:
+                continue
+            question, metrics, cited = kept
+            proposals.append(
+                GqmProposal(
+                    task_id=task.id,
+                    question=question,
+                    metrics=metrics,
+                    rationale=candidate.rationale,
+                    evidence=cited,
+                    model=completion.model,
+                    proposed_at=proposed_at,
+                )
+            )
+        return proposals
+
+    def _gqm_request(
+        self,
+        task: Task,
+        goals: list[tuple[Goal, Goal]],
+        model: Judge,
+        evidence: TaskEvidence,
+        signals: list[DownstreamSignal],
+        assessments: list[GoalAssessment] | None,
+    ) -> ModelRequest:
+        document = self._proposal_document(
+            task, goals, evidence, signals, assessments, with_questions=True
+        )
+        document["computations"] = [
+            {"id": computation_id, "measures": (computation.__doc__ or "").strip()}
+            for computation_id, computation in COMPUTATIONS.items()
+        ]
+        return ModelRequest(
+            model=model.model,
+            effort=model.effort,
+            instructions=GQM_INSTRUCTIONS,
+            input=json.dumps(document, ensure_ascii=False),
+            output_schema=GQM_SCHEMA,
+        )
+
     def _lesson_request(
         self,
         task: Task,
@@ -388,10 +477,37 @@ class Analyst:
         signals: list[DownstreamSignal],
         assessments: list[GoalAssessment] | None,
     ) -> ModelRequest:
+        document = self._proposal_document(task, goals, evidence, signals, assessments)
+        return ModelRequest(
+            model=model.model,
+            effort=model.effort,
+            instructions=_LESSON_INSTRUCTIONS,
+            input=json.dumps(document, ensure_ascii=False),
+            output_schema=_LESSON_SCHEMA,
+        )
+
+    def _proposal_document(
+        self,
+        task: Task,
+        goals: list[tuple[Goal, Goal]],
+        evidence: TaskEvidence,
+        signals: list[DownstreamSignal],
+        assessments: list[GoalAssessment] | None,
+        *,
+        with_questions: bool = False,
+    ) -> dict[str, JsonValue]:
+        """What the proposal steps propose from, as LLM input: the selected Goals in force with the
+        Task's Metric values for them (and their Questions and Metrics in force if
+        `with_questions`), its evidence, mismatches and downstream signals, and this analysis's
+        Outcome assessments."""
         pack = evidence.evidence_pack
-        document: dict[str, JsonValue] = {
+        return {
             "goals": [
-                {"id": selected.id, **self._goal_document(task, selected, in_force)}
+                {
+                    "id": selected.id,
+                    **self._goal_document(task, selected, in_force),
+                    **({"questions": _questions_document(in_force)} if with_questions else {}),
+                }
                 for selected, in_force in goals
             ],
             **self._evidence_document(evidence),
@@ -411,13 +527,6 @@ class Analyst:
                 for assessment in assessments
             ],
         }
-        return ModelRequest(
-            model=model.model,
-            effort=model.effort,
-            instructions=_LESSON_INSTRUCTIONS,
-            input=json.dumps(document, ensure_ascii=False),
-            output_schema=_LESSON_SCHEMA,
-        )
 
     def _outcome_request(
         self,
@@ -586,6 +695,34 @@ def _signals_document(signals: list[DownstreamSignal]) -> list[JsonValue]:
             "reported_at": signal.reported_at.isoformat(),
         }
         for signal in signals
+    ]
+
+
+def _citable(task: Task, evidence: TaskEvidence) -> list[str]:
+    """The references a proposal may cite: the Task's Trace spans and Evidence Pack claims."""
+    citable = [span.reference for span in evidence.trace.spans]
+    if evidence.evidence_pack is not None:
+        citable += [claim_reference(task.id, c.id) for c in evidence.evidence_pack.claims]
+    return citable
+
+
+def _questions_document(goal: Goal) -> list[JsonValue]:
+    """A Goal's Questions in force and their Metrics in force, as LLM input."""
+    return [
+        {
+            "id": question.id,
+            "text": question.text,
+            "metrics": [
+                {
+                    "name": metric.name,
+                    "definition": metric.definition.text,
+                    "kind": metric.definition.kind.value,
+                    "computation": metric.definition.computation,
+                }
+                for metric in question.metrics
+            ],
+        }
+        for question in goal.questions
     ]
 
 
