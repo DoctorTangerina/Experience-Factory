@@ -209,8 +209,9 @@ class FakeFoundationModel:
     """A deterministic foundation model at the boundary (ADR-0005), for provider `FAKE_PROVIDER`.
 
     Every request gets `answer`, or `outcome_answer` if its output schema asks for a rating (an
-    Outcome assessment), from the model the request names unless `served_by` names another (as a
-    provider's refusal fallback would), using `input_tokens` and `output_tokens`. It prices usage at
+    Outcome assessment), or `lesson_answer` if it asks for lessons (a Lesson Learned proposal),
+    from the model the request names unless `served_by` names another (as a provider's refusal
+    fallback would), using `input_tokens` and `output_tokens`. It prices usage at
     $1 per million input tokens and $2 per million output tokens, except for a model named
     "fake-unpriced", which it cannot price.
     """
@@ -225,15 +226,22 @@ class FakeFoundationModel:
             "rating": "positive",
             "evidence": ["span 2"],
         }
+        self.lesson_answer: dict[str, JsonValue] = {"lessons": []}
         self.served_by: str | None = None
         self.input_tokens = 500
         self.output_tokens = 50
 
     def complete(self, request: ModelRequest) -> ModelResponse:
         properties = request.output_schema.get("properties")
-        asks_for_rating = isinstance(properties, dict) and "rating" in properties
+        asks_for = properties if isinstance(properties, dict) else {}
+        if "rating" in asks_for:
+            output = self.outcome_answer
+        elif "lessons" in asks_for:
+            output = self.lesson_answer
+        else:
+            output = self.answer
         return ModelResponse(
-            output=dict(self.outcome_answer if asks_for_rating else self.answer),
+            output=dict(output),
             model=self.served_by or request.model,
             usage=TokenUsage(input_tokens=self.input_tokens, output_tokens=self.output_tokens),
         )
