@@ -21,11 +21,18 @@ if TYPE_CHECKING:
         Goal,
         GoalStatement,
         GqmElement,
+        Judge,
         Metric,
         MetricDefinition,
         Question,
     )
     from experience_factory.harness_adapters import HarnessCapability
+    from experience_factory.outcomes import (
+        DownstreamSignal,
+        ExperienceFactoryStep,
+        GoalAssessment,
+        Outcome,
+    )
     from experience_factory.packages import Package, PackageState, StateChange
     from experience_factory.tasks import Task
     from experience_factory.trace_retention import TaskEnd
@@ -170,7 +177,44 @@ class TaskStore(Protocol):
         ...
 
 
-class AnalysisStore(Protocol):
+class StepModelStore(Protocol):
+    def put_step_model(self, step: ExperienceFactoryStep, model: Judge) -> None:
+        """Store `model` as the Organization's model for `step`, replacing any earlier one."""
+        ...
+
+    def step_model(self, step: ExperienceFactoryStep) -> Judge | None:
+        """The Organization's model for `step`, or None if none was set."""
+        ...
+
+
+class OutcomeStore(Protocol):
+    def add_downstream_signal(self, task_id: str, signal: DownstreamSignal) -> bool:
+        """Store `signal` after the Task's earlier signals and queue the Task for the Analyst,
+        atomically, if the Task has ever ended; say if it had."""
+        ...
+
+    def downstream_signals(self, task_id: str) -> list[DownstreamSignal]:
+        """The Task's downstream signals, in the order stored."""
+        ...
+
+    def add_outcome_revision(
+        self,
+        task_id: str,
+        *,
+        assessed_at: datetime,
+        assessments: Sequence[GoalAssessment],
+        signals_considered: int,
+    ) -> None:
+        """Store the Task's next Outcome revision, all at once: its assessments in order, taking
+        into account the Task's first `signals_considered` downstream signals."""
+        ...
+
+    def outcome_revisions(self, task_id: str) -> list[Outcome]:
+        """The Task's stored Outcome revisions, oldest first; none if it has none."""
+        ...
+
+
+class AnalysisStore(StepModelStore, OutcomeStore, Protocol):
     def queued_for_analysis(self) -> list[QueuedAnalysis]:
         """The Tasks queued for the Analyst, in the order they were last queued."""
         ...
@@ -179,8 +223,9 @@ class AnalysisStore(Protocol):
         """Take the Task out of the analysis queue, unless it was queued again since `queued`."""
         ...
 
-    def selected_goal_ids(self, task_id: str) -> list[str]:
-        """The ids of the Goals the Task's start selected, in order; none if it has no start."""
+    def selected_goals(self, task_id: str) -> list[Goal]:
+        """The Goals the Task's start selected, at the versions it selected and without their
+        Questions, in order; none if it has no start."""
         ...
 
     def add_analyst_run(self, run: AnalystRun) -> None:

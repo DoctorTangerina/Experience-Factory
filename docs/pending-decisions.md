@@ -56,9 +56,17 @@ Carried over from #19 (BS-002 Unresolved behavior). ADR-0010 settles how claims 
 
 A Task that ended can be reopened (#69), possibly after the Analyst analysed it and the Packager started packaging its Lessons Learned. Proposed direction, not yet decided: the Analyst analyses the whole Task again each time it ends, earlier Lessons Learned are kept, and the Packager supersedes any the new analysis replaces.
 
-Interim rule (#17): every end queues the Task for the Analyst again, a queued Task that is reopened before its analysis waits until it ends again, and a re-analysis records only the Metric values the Task does not have yet, so values from an earlier analysis are kept. Likewise, a Task's claim/Trace cross-check is recorded once, by the first analysis that has its Evidence Pack and its whole Trace (#19).
+Interim rule (#17): every end queues the Task for the Analyst again, a queued Task that is reopened before its analysis waits until it ends again, and a re-analysis records only the Metric values the Task does not have yet, so values from an earlier analysis are kept. Likewise, a Task's claim/Trace cross-check is recorded once, by the first analysis that has its Evidence Pack and its whole Trace (#19). Its Outcome, by contrast, gets a new revision from every completed analysis (ADR-0011, #20).
 
 **Blocks:** Analyst handling of reopened Tasks (Analyst spec).
+
+## Outcome: human judgment and other downstream signals
+
+Carried over from #20 (BS-003 Unresolved behavior). ADR-0011 settles how the Analyst infers and revises a Task's Outcome per Goal, and the core takes a revert as a downstream signal through `report_downstream_signal`. Still undecided:
+- How much more human judgment weighs than inferred assessments when the two disagree. "Weighted higher" was agreed, but not how much. Assessments record their source, which is always `inferred` so far, and the core has no operation for a human's judgment yet.
+- Which downstream signals other than a revert count, such as a reopened issue, and how they reach the core. Only the public API takes them, and no Harness Adapter or CLI command reports them yet.
+
+**Blocks:** a scenario for conflicting human and inferred judgments; downstream signal kinds beyond a revert; reporting signals from a Harness Adapter or the CLI.
 
 ## Organization Goals in analysis
 

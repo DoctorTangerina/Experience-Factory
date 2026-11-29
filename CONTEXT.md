@@ -123,8 +123,12 @@ The description of a Project or Task used to find similar past experience: a ver
 _Avoid_: Profile, metadata, tags
 
 **Outcome**:
-How well a Task went, judged per Goal from Trace signals, downstream signals and optional human judgment. An Outcome can be revised after the Task ends.
+How well a Task went, judged per Goal from Trace signals, downstream signals and optional human judgment. Each Goal's assessment rates the Task positive, mixed or negative. An Outcome can be revised after the Task ends, and every revision is kept (ADR-0011).
 _Avoid_: Success, result, score
+
+**Downstream signal**:
+Something that happens to a Task's change after the Task ended, such as a revert, and is reported to the core. It revises the Task's Outcome through a re-analysis.
+_Avoid_: Event, feedback
 
 ### Measurement
 
