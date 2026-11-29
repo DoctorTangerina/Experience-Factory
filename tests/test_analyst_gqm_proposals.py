@@ -293,7 +293,7 @@ def test_a_proposal_resting_on_nothing_in_the_tasks_trace_or_evidence_pack_is_no
     )
 
 
-def test_a_proposals_citations_naming_nothing_in_the_task_are_dropped(
+def test_a_citation_naming_nothing_in_the_tasks_trace_or_evidence_pack_is_dropped(
     experience_base: ArrangeableExperienceBase,
     adapter: FakeHarnessAdapter,
     fake_model: FakeFoundationModel,
@@ -431,6 +431,25 @@ def test_a_metric_repeating_the_name_of_one_of_its_questions_metrics_is_not_prop
                 metric=_metric(name=" full suite reruns before isolating a failure "),
             ),
             _metric_proposal(question.id, [span], metric=_metric(name="TEST RUNS PER TASK")),
+        ]
+    )
+
+    experience_base.run_analyst(task.id)
+
+    assert experience_base.gqm_proposals(task.id) == []
+
+
+def test_a_metric_repeating_a_name_proposed_earlier_in_the_same_analysis_is_not_proposed(
+    experience_base: ArrangeableExperienceBase,
+    adapter: FakeHarnessAdapter,
+    fake_model: FakeFoundationModel,
+) -> None:
+    goal, question = _goal_with_question(experience_base)
+    experience_base.set_step_model(ExperienceFactoryStep.GQM_PROPOSAL, GQM_MODEL)
+    task = _ended_task(experience_base, adapter, [goal])
+    span = f"{task.id}#span-2"
+    fake_model.gqm_answer = _answer(
+        metrics=[
             _metric_proposal(question.id, [span], metric=_metric(name="time to isolate a failure")),
             _metric_proposal(question.id, [span], metric=_metric(name="Time to isolate a failure")),
         ]
@@ -450,10 +469,28 @@ def test_a_question_repeating_the_text_of_one_of_its_goals_questions_is_not_prop
     goal, _ = _goal_with_question(experience_base)
     experience_base.set_step_model(ExperienceFactoryStep.GQM_PROPOSAL, GQM_MODEL)
     task = _ended_task(experience_base, adapter, [goal])
+    fake_model.gqm_answer = _answer(
+        questions=[
+            _question_proposal(goal.id, [f"{task.id}#span-2"], text="how often are tests rerun? ")
+        ]
+    )
+
+    experience_base.run_analyst(task.id)
+
+    assert experience_base.gqm_proposals(task.id) == []
+
+
+def test_a_question_repeating_a_text_proposed_earlier_in_the_same_analysis_is_not_proposed(
+    experience_base: ArrangeableExperienceBase,
+    adapter: FakeHarnessAdapter,
+    fake_model: FakeFoundationModel,
+) -> None:
+    goal, _ = _goal_with_question(experience_base)
+    experience_base.set_step_model(ExperienceFactoryStep.GQM_PROPOSAL, GQM_MODEL)
+    task = _ended_task(experience_base, adapter, [goal])
     span = f"{task.id}#span-2"
     fake_model.gqm_answer = _answer(
         questions=[
-            _question_proposal(goal.id, [span], text="how often are tests rerun?"),
             _question_proposal(goal.id, [span], text="Why do tests fail?"),
             _question_proposal(goal.id, [span], text=" why do tests fail? "),
         ]
