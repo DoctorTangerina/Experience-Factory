@@ -32,6 +32,7 @@ from experience_factory.harness_adapters import (
     HarnessCapabilities,
     HarnessCapability,
 )
+from experience_factory.outcomes import DownstreamSignalKind, ExperienceFactoryStep, Outcome
 from experience_factory.packager import Packager
 from experience_factory.packages import ExperienceBasePackages, Package, PackageState
 from experience_factory.sqlite_store import SqliteStore
@@ -340,6 +341,10 @@ class ExperienceBase:
 
         Each Task's analysis, completed or failed, is recorded as an Analyst run with the tokens it
         used and their cost (`analyst_runs`).
+
+        Last, each analysis assesses the Task's Outcome per selected Goal in force, with the model
+        set for the Outcome step, and records the Outcome's next revision (`outcome`). Unlike
+        Metric extraction, this runs even once retention has reduced the Trace, from what was kept.
         """
         self._analyst.run(task_id)
 
@@ -347,6 +352,48 @@ class ExperienceBase:
         """Every Analyst run, one analysis of one Task, in the order run: whether it completed and
         the tokens it used, with their cost, per model actually used."""
         return self._analyst.runs()
+
+    def set_step_model(self, step: ExperienceFactoryStep, model: Judge) -> None:
+        """Make `model` (provider, model and effort) the Organization's model for the Experience
+        Factory's LLM step `step` (a human's operation, ADR-0005). A later setting replaces the
+        earlier one. A step with no model is not run: without a model for the Outcome step, the
+        Analyst assesses no Outcomes."""
+        self._store.put_step_model(step, model)
+
+    def step_model(self, step: ExperienceFactoryStep) -> Judge | None:
+        """The Organization's model for `step`, or None if none was set."""
+        return self._store.step_model(step)
+
+    def report_downstream_signal(
+        self, task_id: str, kind: DownstreamSignalKind, *, reference: str
+    ) -> None:
+        """Report a downstream signal of `kind` about the Task with id `task_id`, such as a revert
+        of its change, with a `reference` to what it is about (such as the reverting commit).
+
+        The Task must have ended at least once, or TaskNeverEndedError is raised. Reporting queues
+        the Task for the Analyst and starts the Analyst's worker for it, as ending a Task does; the
+        re-analysis revises the Task's Outcome with the signal taken into account.
+        """
+        self._analyst.report_downstream_signal(task_id, kind, reference)
+        if self._start_analyst is not None:
+            self._start_analyst(task_id)
+
+    def outcome(self, task_id: str) -> Outcome | None:
+        """The latest revision of the Outcome of the Task with id `task_id`, or None if it has
+        none: it has not been analysed, selected no Goal in force, or no model is set for the
+        Outcome step.
+
+        It holds one assessment per selected Goal in force, rating the Task positive, mixed or
+        negative for that Goal, with the model that produced it, and names the downstream signals
+        it took into account.
+        """
+        revisions = self._analyst.outcome_revisions(task_id)
+        return revisions[-1] if revisions else None
+
+    def outcome_revisions(self, task_id: str) -> list[Outcome]:
+        """Every revision of the Outcome of the Task with id `task_id`, oldest first. Each
+        completed analysis of the Task records the next revision; none is ever removed."""
+        return self._analyst.outcome_revisions(task_id)
 
     def claim_trace_mismatches(self, task_id: str) -> list[ClaimTraceMismatch]:
         """The claim/Trace mismatches the Analyst recorded for the Task with id `task_id`, in the

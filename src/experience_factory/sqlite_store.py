@@ -36,6 +36,15 @@ from experience_factory.gqm import (
     UnknownElementError,
 )
 from experience_factory.harness_adapters import HarnessCapability
+from experience_factory.outcomes import (
+    AssessmentSource,
+    DownstreamSignal,
+    DownstreamSignalKind,
+    ExperienceFactoryStep,
+    GoalAssessment,
+    Outcome,
+    OutcomeRating,
+)
 from experience_factory.packages import (
     ApplicabilityScope,
     Package,
@@ -274,6 +283,50 @@ CREATE TABLE IF NOT EXISTS claim_trace_mismatches (
     span             TEXT,
     traced_exit_code INTEGER,
     PRIMARY KEY (task_id, position)
+);
+
+-- The Organization's model for each Experience Factory step that has one (ADR-0005).
+CREATE TABLE IF NOT EXISTS step_models (
+    step     TEXT NOT NULL PRIMARY KEY,
+    provider TEXT NOT NULL,
+    model    TEXT NOT NULL,
+    effort   TEXT NOT NULL
+);
+
+-- Downstream signals about Tasks that have ended, such as a revert, in the order reported.
+CREATE TABLE IF NOT EXISTS downstream_signals (
+    task_id     TEXT    NOT NULL REFERENCES task_boundaries (id),
+    kind        TEXT    NOT NULL CHECK (kind IN ('revert')),
+    reference   TEXT    NOT NULL,
+    reported_at TEXT    NOT NULL,
+    seq         INTEGER NOT NULL
+);
+
+-- Every revision of each Task's Outcome, numbered from 1, with one assessment per Goal. Signals
+-- are only ever added, so signals_considered (how many of the Task's first signals the revision
+-- took into account) names them; evidence is a JSON list.
+CREATE TABLE IF NOT EXISTS outcome_revisions (
+    task_id            TEXT    NOT NULL REFERENCES task_boundaries (id),
+    revision           INTEGER NOT NULL CHECK (revision >= 1),
+    assessed_at        TEXT    NOT NULL,
+    signals_considered INTEGER NOT NULL CHECK (signals_considered >= 0),
+    PRIMARY KEY (task_id, revision)
+);
+
+CREATE TABLE IF NOT EXISTS outcome_assessments (
+    task_id      TEXT    NOT NULL,
+    revision     INTEGER NOT NULL,
+    position     INTEGER NOT NULL,
+    goal_id      TEXT    NOT NULL,
+    goal_version INTEGER NOT NULL,
+    rating       TEXT    NOT NULL CHECK (rating IN ('positive', 'mixed', 'negative')),
+    reasoning    TEXT    NOT NULL,
+    evidence     TEXT    NOT NULL,
+    source       TEXT    NOT NULL CHECK (source IN ('inferred')),
+    model        TEXT    NOT NULL,
+    PRIMARY KEY (task_id, revision, position),
+    FOREIGN KEY (task_id, revision) REFERENCES outcome_revisions (task_id, revision),
+    FOREIGN KEY (goal_id, goal_version) REFERENCES goals (id, version)
 );
 
 -- Each Task's Evidence Pack, as submitted by its Harness Adapter: at most one per Task.
@@ -797,11 +850,8 @@ class SqliteStore:
                 (queued.task_id, queued.ticket),
             )
 
-    def selected_goal_ids(self, task_id: str) -> list[str]:
-        rows = self._conn.execute(
-            "SELECT goal_id FROM task_goals WHERE task_id = ? ORDER BY position", (task_id,)
-        ).fetchall()
-        return [row["goal_id"] for row in rows]
+    def selected_goals(self, task_id: str) -> list[Goal]:
+        return list(self._goals_of_task(task_id))
 
     def add_analyst_run(self, run: AnalystRun) -> None:
         run_id = str(uuid.uuid4())
@@ -859,6 +909,136 @@ class SqliteStore:
                 ),
             )
             for run in runs
+        ]
+
+    # Experience Factory step models
+
+    def put_step_model(self, step: ExperienceFactoryStep, model: Judge) -> None:
+        with self._conn:
+            self._conn.execute(
+                "INSERT INTO step_models (step, provider, model, effort) VALUES (?, ?, ?, ?)"
+                " ON CONFLICT (step) DO UPDATE SET provider = excluded.provider,"
+                " model = excluded.model, effort = excluded.effort",
+                (step.value, model.provider, model.model, model.effort),
+            )
+
+    def step_model(self, step: ExperienceFactoryStep) -> Judge | None:
+        row = self._conn.execute(
+            "SELECT provider, model, effort FROM step_models WHERE step = ?", (step.value,)
+        ).fetchone()
+        if row is None:
+            return None
+        return Judge(provider=row["provider"], model=row["model"], effort=row["effort"])
+
+    # Downstream signals and Outcomes
+
+    def add_downstream_signal(self, task_id: str, signal: DownstreamSignal) -> bool:
+        with self._conn:
+            added = self._conn.execute(
+                "INSERT INTO downstream_signals (task_id, kind, reference, reported_at, seq)"
+                " SELECT task_id, ?, ?, ?, ? FROM task_ends WHERE task_id = ?",
+                (
+                    signal.kind.value,
+                    signal.reference,
+                    signal.reported_at.isoformat(),
+                    self._next_seq("downstream_signals"),
+                    task_id,
+                ),
+            ).rowcount
+            if added:
+                self._conn.execute(
+                    "INSERT INTO analysis_queue (task_id, seq) VALUES (?, ?)"
+                    " ON CONFLICT (task_id) DO UPDATE SET seq = excluded.seq",
+                    (task_id, self._next_seq("analysis_queue")),
+                )
+        return added > 0
+
+    def downstream_signals(self, task_id: str) -> list[DownstreamSignal]:
+        rows = self._conn.execute(
+            "SELECT kind, reference, reported_at FROM downstream_signals WHERE task_id = ?"
+            " ORDER BY seq",
+            (task_id,),
+        ).fetchall()
+        return [
+            DownstreamSignal(
+                kind=DownstreamSignalKind(row["kind"]),
+                reference=row["reference"],
+                reported_at=datetime.fromisoformat(row["reported_at"]),
+            )
+            for row in rows
+        ]
+
+    def add_outcome_revision(
+        self,
+        task_id: str,
+        *,
+        assessed_at: datetime,
+        assessments: Sequence[GoalAssessment],
+        signals_considered: int,
+    ) -> None:
+        with self._conn:
+            revision = self._conn.execute(
+                "SELECT coalesce(max(revision), 0) + 1 FROM outcome_revisions WHERE task_id = ?",
+                (task_id,),
+            ).fetchone()[0]
+            self._conn.execute(
+                "INSERT INTO outcome_revisions (task_id, revision, assessed_at,"
+                " signals_considered) VALUES (?, ?, ?, ?)",
+                (task_id, revision, assessed_at.isoformat(), signals_considered),
+            )
+            self._conn.executemany(
+                "INSERT INTO outcome_assessments (task_id, revision, position, goal_id,"
+                " goal_version, rating, reasoning, evidence, source, model)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (
+                        task_id,
+                        revision,
+                        position,
+                        assessment.goal_id,
+                        assessment.goal_version,
+                        assessment.rating.value,
+                        assessment.reasoning,
+                        json.dumps(list(assessment.evidence), ensure_ascii=False),
+                        assessment.source.value,
+                        assessment.model,
+                    )
+                    for position, assessment in enumerate(assessments)
+                ],
+            )
+
+    def outcome_revisions(self, task_id: str) -> list[Outcome]:
+        signals = self.downstream_signals(task_id)
+        revisions = self._conn.execute(
+            "SELECT revision, assessed_at, signals_considered FROM outcome_revisions"
+            " WHERE task_id = ? ORDER BY revision",
+            (task_id,),
+        ).fetchall()
+        return [
+            Outcome(
+                task_id=task_id,
+                revision=revision["revision"],
+                assessed_at=datetime.fromisoformat(revision["assessed_at"]),
+                assessments=tuple(
+                    GoalAssessment(
+                        goal_id=row["goal_id"],
+                        goal_version=row["goal_version"],
+                        rating=OutcomeRating(row["rating"]),
+                        reasoning=row["reasoning"],
+                        evidence=tuple(json.loads(row["evidence"])),
+                        source=AssessmentSource(row["source"]),
+                        model=row["model"],
+                    )
+                    for row in self._conn.execute(
+                        "SELECT goal_id, goal_version, rating, reasoning, evidence, source, model"
+                        " FROM outcome_assessments WHERE task_id = ? AND revision = ?"
+                        " ORDER BY position",
+                        (task_id, revision["revision"]),
+                    )
+                ),
+                downstream_signals=tuple(signals[: revision["signals_considered"]]),
+            )
+            for revision in revisions
         ]
 
     # The claim/Trace cross-check
