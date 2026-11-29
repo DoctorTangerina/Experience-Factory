@@ -110,7 +110,10 @@ class RisksAndAssumptions:
 @dataclass(frozen=True)
 class EvidenceItem:
     """One piece of evidence (an `EVD-###` artifact): what kind it is, its status, the claims it
-    supports, and where to find it. `command` and `exit_code` apply when a command produced it."""
+    supports, and where to find it. `command` and `exit_code` apply when a command produced it, and
+    `expected_exit_code` is the exit code that means the command's check passed: 0 unless the check
+    says otherwise, such as a search for leaked keys that passes when it finds none (exit code 1).
+    The Analyst compares the command with its last run in the Trace (ADR-0010)."""
 
     id: str
     category: str
@@ -120,6 +123,7 @@ class EvidenceItem:
     command: str | None = None
     exit_code: int | None = None
     sha256: str | None = None
+    expected_exit_code: int = 0
 
 
 @dataclass(frozen=True)
@@ -267,7 +271,8 @@ def _check_status(status: object, where: str) -> None:
 
 
 # The stored form of a pack. Bump the version when the format changes, and keep reading the old.
-_ENCODING_VERSION = 1
+# Version 2 added each evidence item's expected_exit_code; a version 1 item expected exit code 0.
+_ENCODING_VERSION = 2
 
 
 def encode_pack(pack: EvidencePack) -> str:
@@ -333,6 +338,7 @@ def decode_pack(text: str) -> EvidencePack:
                     command=item["command"],
                     exit_code=item["exit_code"],
                     sha256=item["sha256"],
+                    expected_exit_code=item.get("expected_exit_code", 0),
                 )
                 for item in manifest["evidence"]
             ),

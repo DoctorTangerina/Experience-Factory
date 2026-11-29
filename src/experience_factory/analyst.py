@@ -12,11 +12,16 @@ names a computation is computed from the Task's Trace, and each Judged Metric is
 its rubric by the judge its definition names, through the foundation-model boundary (ADR-0005).
 Both are recorded in the Data Packages, a judged value with the model that actually produced it.
 Each analysis of a Task is an Analyst run, recorded with the tokens it used and what they cost.
-The claim/Trace cross-check, Outcomes and Lessons Learned come in later tickets.
+
+Analysing a Task also checks each claim of its Evidence Pack against its Trace, and records the
+claim/Trace mismatches it finds (`claim_cross_check`). Outcomes and Lessons Learned come in later
+tickets.
 
 How a Task reopened after its analysis is analysed again is not decided yet
 (docs/pending-decisions.md). For now every end queues the Task, and its analysis records only the
-Metric values the Task does not have yet, so the values of an earlier analysis are kept.
+Metric values the Task does not have yet, so the values of an earlier analysis are kept. In the
+same way, a Task is cross-checked once: by the first analysis that has its Evidence Pack and its
+whole Trace.
 """
 
 from __future__ import annotations
@@ -28,15 +33,17 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING
 
+from experience_factory.claim_cross_check import cross_check
 from experience_factory.data_packages import DuplicateValueError
 from experience_factory.evidence_packs import encode_pack
 from experience_factory.foundation_model import ModelRequest
 from experience_factory.gqm import MetricKind
-from experience_factory.objective_metrics import TRACE_COMPUTATIONS
+from experience_factory.objective_metrics import COMPUTATIONS, TaskEvidence
 from experience_factory.tasks import require_task
 from experience_factory.traces import JsonValue, encode_event
 
 if TYPE_CHECKING:
+    from experience_factory.claim_cross_check import ClaimTraceMismatch
     from experience_factory.clock import Clock
     from experience_factory.data_packages import DataPackages
     from experience_factory.evidence_packs import EvidencePacks
@@ -44,7 +51,7 @@ if TYPE_CHECKING:
     from experience_factory.gqm import GqmPlan, Judge, Metric
     from experience_factory.storage import AnalysisStore, TaskStore
     from experience_factory.tasks import Task
-    from experience_factory.traces import Trace, Traces
+    from experience_factory.traces import Traces
 
 
 class AnalysisFailedError(Exception):
@@ -194,6 +201,10 @@ class Analyst:
     def runs(self) -> list[AnalystRun]:
         return self._store.analyst_runs()
 
+    def claim_trace_mismatches(self, task_id: str) -> list[ClaimTraceMismatch]:
+        require_task(self._tasks, task_id)
+        return self._store.claim_trace_mismatches(task_id)
+
     def _record_run(self, task: Task, tally: _UsageTally, *, completed: bool) -> None:
         self._store.add_analyst_run(
             AnalystRun(
@@ -202,11 +213,13 @@ class Analyst:
         )
 
     def _analyse(self, task: Task, tally: _UsageTally) -> None:
+        trace = self._traces.trace(task.id)
+        evidence = TaskEvidence(trace, self._evidence_packs.evidence_pack(task.id))
+        self._cross_check(task, evidence)
         selected = set(self._store.selected_goal_ids(task.id))
         if not selected:
             # No start was recorded, so the Task has no Goals to answer (ADR-0008).
             return
-        trace = self._traces.trace(task.id)
         for goal in self._plan.selectable_project_goals(task.project):
             if goal.id not in selected:
                 continue
@@ -217,18 +230,31 @@ class Analyst:
                     if trace.is_reduced:
                         continue
                     if metric.definition.kind is MetricKind.JUDGED:
-                        self._judge(task, metric, trace, tally)
+                        self._judge(task, metric, evidence, tally)
                     else:
-                        self._extract(task, metric, trace)
+                        self._extract(task, metric, evidence)
 
-    def _judge(self, task: Task, metric: Metric, trace: Trace, tally: _UsageTally) -> None:
+    def _cross_check(self, task: Task, evidence: TaskEvidence) -> None:
+        """Check the Task's Evidence Pack claims against its Trace, unless an earlier analysis did.
+        A Task with no Evidence Pack is not cross-checked (docs/pending-decisions.md), nor one
+        whose Trace retention has reduced, since the runs its claims cite may be gone."""
+        pack = evidence.evidence_pack
+        if pack is None or evidence.trace.is_reduced:
+            return
+        if self._store.has_claim_cross_check(task.id):
+            return
+        self._store.add_claim_cross_check(task.id, cross_check(pack, evidence.trace))
+
+    def _judge(
+        self, task: Task, metric: Metric, evidence: TaskEvidence, tally: _UsageTally
+    ) -> None:
         judge = metric.definition.judge
         assert judge is not None, "a Judged Metric always has a judge"
         # A value an earlier analysis judged is kept, so it is not paid for again.
         if self._data_packages.has_metric_value(task.id, metric.id, metric.version):
             return
         completion = self._foundation_models.complete(
-            judge.provider, self._judge_request(task, metric, judge, trace), on_spend=tally.add
+            judge.provider, self._judge_request(metric, judge, evidence), on_spend=tally.add
         )
         value = completion.output["value"]
         assert isinstance(value, int | float), "the output schema makes the value a number"
@@ -240,12 +266,12 @@ class Analyst:
             judged_by_model=completion.model,
         )
 
-    def _judge_request(
-        self, task: Task, metric: Metric, judge: Judge, trace: Trace
-    ) -> ModelRequest:
-        pack = self._evidence_packs.evidence_pack(task.id)
-        evidence: dict[str, JsonValue] = {
-            "trace": [{"span": span.number, **encode_event(span.event)} for span in trace.spans],
+    def _judge_request(self, metric: Metric, judge: Judge, evidence: TaskEvidence) -> ModelRequest:
+        pack = evidence.evidence_pack
+        document: dict[str, JsonValue] = {
+            "trace": [
+                {"span": span.number, **encode_event(span.event)} for span in evidence.trace.spans
+            ],
             "evidence_pack": None if pack is None else json.loads(encode_pack(pack)),
         }
         return ModelRequest(
@@ -256,15 +282,18 @@ class Analyst:
                 definition=metric.definition.text,
                 rubric=metric.definition.rubric,
             ),
-            input=json.dumps(evidence, ensure_ascii=False),
+            input=json.dumps(document, ensure_ascii=False),
             output_schema=_JUDGED_VALUE_SCHEMA,
         )
 
-    def _extract(self, task: Task, metric: Metric, trace: Trace) -> None:
+    def _extract(self, task: Task, metric: Metric, evidence: TaskEvidence) -> None:
         definition = metric.definition
         if definition.computation is None:
             return
-        value = TRACE_COMPUTATIONS[definition.computation](trace)
+        value = COMPUTATIONS[definition.computation](evidence)
+        if value is None:
+            # The computation cannot measure this Task, such as one with no Evidence Pack.
+            return
         # If an earlier analysis of the Task already recorded the value, that value is kept.
         with contextlib.suppress(DuplicateValueError):
             self._data_packages.record_metric_value(

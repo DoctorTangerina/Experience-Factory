@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from datetime import datetime, timedelta
 
     from experience_factory.analyst import AnalystRun, QueuedAnalysis
+    from experience_factory.claim_cross_check import ClaimTraceMismatch
     from experience_factory.data_packages import Characterization, DataPackageRecord
     from experience_factory.evidence_packs import EvidencePack
     from experience_factory.gqm import (
@@ -188,6 +189,19 @@ class AnalysisStore(Protocol):
 
     def analyst_runs(self) -> list[AnalystRun]:
         """Every stored Analyst run, in the order stored."""
+        ...
+
+    def add_claim_cross_check(self, task_id: str, mismatches: Sequence[ClaimTraceMismatch]) -> None:
+        """Store the claim/Trace cross-check of the Task, the mismatches it found in order, all at
+        once. A Task is cross-checked at most once."""
+        ...
+
+    def has_claim_cross_check(self, task_id: str) -> bool:
+        """Whether a claim/Trace cross-check of the Task is stored."""
+        ...
+
+    def claim_trace_mismatches(self, task_id: str) -> list[ClaimTraceMismatch]:
+        """The mismatches the Task's stored cross-check found, in order; none if it has none."""
         ...
 
 
