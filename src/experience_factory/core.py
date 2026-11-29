@@ -32,6 +32,7 @@ from experience_factory.harness_adapters import (
     HarnessCapabilities,
     HarnessCapability,
 )
+from experience_factory.lessons import LessonLearnedProposal
 from experience_factory.outcomes import DownstreamSignalKind, ExperienceFactoryStep, Outcome
 from experience_factory.packager import Packager
 from experience_factory.packages import ExperienceBasePackages, Package, PackageState
@@ -62,7 +63,7 @@ class ExperienceBase:
         self._task_boundaries = TaskBoundaries(store, clock)
         self._harness_adapters = HarnessAdapters(store)
         self._traces = Traces(store, store)
-        self._trace_retention = TraceRetention(store, store, self._traces)
+        self._trace_retention = TraceRetention(store, store, store, self._traces)
         self._evidence_packs = EvidencePacks(store, store)
         self._packages = ExperienceBasePackages(store)
         self._packager = Packager()
@@ -343,8 +344,10 @@ class ExperienceBase:
         used and their cost (`analyst_runs`).
 
         Last, each analysis assesses the Task's Outcome per selected Goal in force, with the model
-        set for the Outcome step, and records the Outcome's next revision (`outcome`). Unlike
-        Metric extraction, this runs even once retention has reduced the Trace, from what was kept.
+        set for the Outcome step, and records the Outcome's next revision (`outcome`), then
+        proposes Lessons Learned that serve those Goals, with the model set for the Lesson Learned
+        proposal step (`proposed_lessons_learned`). Unlike Metric extraction, both run even once
+        retention has reduced the Trace, from what was kept.
         """
         self._analyst.run(task_id)
 
@@ -394,6 +397,19 @@ class ExperienceBase:
         """Every revision of the Outcome of the Task with id `task_id`, oldest first. Each
         completed analysis of the Task records the next revision; none is ever removed."""
         return self._analyst.outcome_revisions(task_id)
+
+    def proposed_lessons_learned(self, task_id: str) -> list[LessonLearnedProposal]:
+        """The Lessons Learned the Analyst proposed for the Task with id `task_id`, in the order
+        proposed. Each completed analysis of the Task adds its own proposals; none is ever removed.
+
+        Each proposal names a tentative package type (product, process, tool or management), the
+        Task's selected Goals in force it serves (at least one, at the versions the Task selected),
+        the Trace spans and Evidence Pack claims it rests on (at least one), and the Task's
+        Characterization ("no Goal, no Lesson", ADR-0003). Nothing is proposed without a model set
+        for the Lesson Learned proposal step. Proposals are not in the Experience Base: they wait
+        for the Packager to admit them (ADR-0001).
+        """
+        return self._analyst.lesson_learned_proposals(task_id)
 
     def claim_trace_mismatches(self, task_id: str) -> list[ClaimTraceMismatch]:
         """The claim/Trace mismatches the Analyst recorded for the Task with id `task_id`, in the
@@ -460,11 +476,12 @@ class ExperienceBase:
 
     def apply_trace_retention(self) -> None:
         """Reduce every Trace whose Task ended longer ago than its Project's retention window to
-        the spans cited by live Lessons Learned or Packages (not Retired or Superseded), removing
-        the rest of the Trace. The Task's extracted Metrics and Evidence Pack are kept.
+        the spans cited by live Lessons Learned or Packages (not Retired or Superseded), or by
+        Lesson Learned proposals awaiting the Packager's admission, removing the rest of the Trace.
+        The Task's extracted Metrics and Evidence Pack are kept.
 
         The scheduled timer runs this periodically (ADR-0004). A reduced Trace loses a retained
-        span once no live Lesson Learned or Package cites it any more.
+        span once nothing live and no proposal awaiting admission cites it any more.
         """
         self._trace_retention.apply(self._clock())
 

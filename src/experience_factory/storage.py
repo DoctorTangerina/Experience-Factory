@@ -27,6 +27,7 @@ if TYPE_CHECKING:
         Question,
     )
     from experience_factory.harness_adapters import HarnessCapability
+    from experience_factory.lessons import LessonLearnedProposal
     from experience_factory.outcomes import (
         DownstreamSignal,
         ExperienceFactoryStep,
@@ -197,24 +198,38 @@ class OutcomeStore(Protocol):
         """The Task's downstream signals, in the order stored."""
         ...
 
-    def add_outcome_revision(
-        self,
-        task_id: str,
-        *,
-        assessed_at: datetime,
-        assessments: Sequence[GoalAssessment],
-        signals_considered: int,
-    ) -> None:
-        """Store the Task's next Outcome revision, all at once: its assessments in order, taking
-        into account the Task's first `signals_considered` downstream signals."""
-        ...
-
     def outcome_revisions(self, task_id: str) -> list[Outcome]:
         """The Task's stored Outcome revisions, oldest first; none if it has none."""
         ...
 
 
-class AnalysisStore(StepModelStore, OutcomeStore, Protocol):
+class LessonProposalStore(Protocol):
+    def lesson_learned_proposals(self, task_id: str | None) -> list[LessonLearnedProposal]:
+        """The stored Lesson Learned proposals of the Task with id `task_id`, or of every Task if
+        None, in the order stored."""
+        ...
+
+
+class AnalysisStore(StepModelStore, OutcomeStore, LessonProposalStore, Protocol):
+    def add_analysis_findings(
+        self,
+        task_id: str,
+        *,
+        recorded_at: datetime,
+        assessments: Sequence[GoalAssessment] | None,
+        signals_considered: int,
+        lessons: Sequence[LessonLearnedProposal],
+    ) -> None:
+        """Store what one analysis of the Task found last, all at once: the Task's next Outcome
+        revision, holding `assessments` in order and taking into account the Task's first
+        `signals_considered` downstream signals (no revision if `assessments` is None), and the
+        Lesson Learned proposals `lessons` after the Task's earlier ones."""
+        ...
+
+    def task_characterization(self, task_id: str) -> Characterization | None:
+        """The Characterization the Task's start recorded, or None if it has no start."""
+        ...
+
     def queued_for_analysis(self) -> list[QueuedAnalysis]:
         """The Tasks queued for the Analyst, in the order they were last queued."""
         ...

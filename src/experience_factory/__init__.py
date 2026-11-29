@@ -67,6 +67,7 @@ from experience_factory.harness_adapters import (
     HarnessCapabilities,
     HarnessCapability,
 )
+from experience_factory.lessons import LessonLearnedProposal
 from experience_factory.outcomes import (
     AssessmentSource,
     DownstreamSignal,
@@ -155,6 +156,7 @@ __all__ = [
     "InvalidRetentionWindowError",
     "JsonValue",
     "Judge",
+    "LessonLearnedProposal",
     "Manifest",
     "Metric",
     "MetricDefinition",

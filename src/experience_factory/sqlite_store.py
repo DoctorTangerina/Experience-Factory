@@ -36,6 +36,7 @@ from experience_factory.gqm import (
     UnknownElementError,
 )
 from experience_factory.harness_adapters import HarnessCapability
+from experience_factory.lessons import LessonLearnedProposal
 from experience_factory.outcomes import (
     AssessmentSource,
     DownstreamSignal,
@@ -326,6 +327,30 @@ CREATE TABLE IF NOT EXISTS outcome_assessments (
     model        TEXT    NOT NULL,
     PRIMARY KEY (task_id, revision, position),
     FOREIGN KEY (task_id, revision) REFERENCES outcome_revisions (task_id, revision),
+    FOREIGN KEY (goal_id, goal_version) REFERENCES goals (id, version)
+);
+
+-- The Lessons Learned the Analyst proposed, in the order proposed, each with the Goals it serves
+-- at the versions the Task selected. Its Characterization is the Task's, in task_starts. Rows are
+-- never deleted; evidence is a JSON list.
+CREATE TABLE IF NOT EXISTS lesson_proposals (
+    id           TEXT    NOT NULL PRIMARY KEY,
+    task_id      TEXT    NOT NULL REFERENCES task_starts (task_id),
+    statement    TEXT    NOT NULL,
+    package_type TEXT    NOT NULL
+        CHECK (package_type IN ('product', 'process', 'tool', 'management')),
+    evidence     TEXT    NOT NULL,
+    model        TEXT    NOT NULL,
+    proposed_at  TEXT    NOT NULL,
+    seq          INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS lesson_proposal_goals (
+    proposal_id  TEXT    NOT NULL REFERENCES lesson_proposals (id),
+    position     INTEGER NOT NULL,
+    goal_id      TEXT    NOT NULL,
+    goal_version INTEGER NOT NULL,
+    PRIMARY KEY (proposal_id, position),
     FOREIGN KEY (goal_id, goal_version) REFERENCES goals (id, version)
 );
 
@@ -968,44 +993,126 @@ class SqliteStore:
             for row in rows
         ]
 
-    def add_outcome_revision(
+    def add_analysis_findings(
         self,
         task_id: str,
         *,
+        recorded_at: datetime,
+        assessments: Sequence[GoalAssessment] | None,
+        signals_considered: int,
+        lessons: Sequence[LessonLearnedProposal],
+    ) -> None:
+        with self._conn:
+            if assessments is not None:
+                self._insert_outcome_revision(task_id, recorded_at, assessments, signals_considered)
+            for lesson in lessons:
+                self._insert_lesson_proposal(lesson)
+
+    def _insert_lesson_proposal(self, lesson: LessonLearnedProposal) -> None:
+        proposal_id = str(uuid.uuid4())
+        self._conn.execute(
+            "INSERT INTO lesson_proposals (id, task_id, statement, package_type, evidence, model,"
+            " proposed_at, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                proposal_id,
+                lesson.task_id,
+                lesson.statement,
+                lesson.package_type.value,
+                json.dumps(list(lesson.evidence), ensure_ascii=False),
+                lesson.model,
+                lesson.proposed_at.isoformat(),
+                self._next_seq("lesson_proposals"),
+            ),
+        )
+        self._conn.executemany(
+            "INSERT INTO lesson_proposal_goals (proposal_id, position, goal_id, goal_version)"
+            " VALUES (?, ?, ?, ?)",
+            [
+                (proposal_id, position, goal.id, goal.version)
+                for position, goal in enumerate(lesson.goals)
+            ],
+        )
+
+    def lesson_learned_proposals(self, task_id: str | None) -> list[LessonLearnedProposal]:
+        rows = self._conn.execute(
+            "SELECT p.id, p.task_id, p.statement, p.package_type, p.evidence, p.model,"
+            " p.proposed_at, t.schema_version, t.characterization_json"
+            " FROM lesson_proposals p JOIN task_starts t ON t.task_id = p.task_id"
+            " WHERE ? IS NULL OR p.task_id = ? ORDER BY p.seq",
+            (task_id, task_id),
+        ).fetchall()
+        return [
+            LessonLearnedProposal(
+                task_id=row["task_id"],
+                statement=row["statement"],
+                package_type=PackageType(row["package_type"]),
+                goals=tuple(
+                    self._goal(goal["goal_id"], goal["goal_version"])
+                    for goal in self._conn.execute(
+                        "SELECT goal_id, goal_version FROM lesson_proposal_goals"
+                        " WHERE proposal_id = ? ORDER BY position",
+                        (row["id"],),
+                    )
+                ),
+                evidence=tuple(json.loads(row["evidence"])),
+                characterization=Characterization(
+                    schema_version=row["schema_version"],
+                    attributes=_attributes_from_json(row["characterization_json"]),
+                ),
+                model=row["model"],
+                proposed_at=datetime.fromisoformat(row["proposed_at"]),
+            )
+            for row in rows
+        ]
+
+    def task_characterization(self, task_id: str) -> Characterization | None:
+        row = self._conn.execute(
+            "SELECT schema_version, characterization_json FROM task_starts WHERE task_id = ?",
+            (task_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        return Characterization(
+            schema_version=row["schema_version"],
+            attributes=_attributes_from_json(row["characterization_json"]),
+        )
+
+    def _insert_outcome_revision(
+        self,
+        task_id: str,
         assessed_at: datetime,
         assessments: Sequence[GoalAssessment],
         signals_considered: int,
     ) -> None:
-        with self._conn:
-            revision = self._conn.execute(
-                "SELECT coalesce(max(revision), 0) + 1 FROM outcome_revisions WHERE task_id = ?",
-                (task_id,),
-            ).fetchone()[0]
-            self._conn.execute(
-                "INSERT INTO outcome_revisions (task_id, revision, assessed_at,"
-                " signals_considered) VALUES (?, ?, ?, ?)",
-                (task_id, revision, assessed_at.isoformat(), signals_considered),
-            )
-            self._conn.executemany(
-                "INSERT INTO outcome_assessments (task_id, revision, position, goal_id,"
-                " goal_version, rating, reasoning, evidence, source, model)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                [
-                    (
-                        task_id,
-                        revision,
-                        position,
-                        assessment.goal_id,
-                        assessment.goal_version,
-                        assessment.rating.value,
-                        assessment.reasoning,
-                        json.dumps(list(assessment.evidence), ensure_ascii=False),
-                        assessment.source.value,
-                        assessment.model,
-                    )
-                    for position, assessment in enumerate(assessments)
-                ],
-            )
+        revision = self._conn.execute(
+            "SELECT coalesce(max(revision), 0) + 1 FROM outcome_revisions WHERE task_id = ?",
+            (task_id,),
+        ).fetchone()[0]
+        self._conn.execute(
+            "INSERT INTO outcome_revisions (task_id, revision, assessed_at,"
+            " signals_considered) VALUES (?, ?, ?, ?)",
+            (task_id, revision, assessed_at.isoformat(), signals_considered),
+        )
+        self._conn.executemany(
+            "INSERT INTO outcome_assessments (task_id, revision, position, goal_id,"
+            " goal_version, rating, reasoning, evidence, source, model)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                (
+                    task_id,
+                    revision,
+                    position,
+                    assessment.goal_id,
+                    assessment.goal_version,
+                    assessment.rating.value,
+                    assessment.reasoning,
+                    json.dumps(list(assessment.evidence), ensure_ascii=False),
+                    assessment.source.value,
+                    assessment.model,
+                )
+                for position, assessment in enumerate(assessments)
+            ],
+        )
 
     def outcome_revisions(self, task_id: str) -> list[Outcome]:
         signals = self.downstream_signals(task_id)

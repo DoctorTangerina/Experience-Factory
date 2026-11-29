@@ -32,6 +32,9 @@ class ExperienceFactoryStep(StrEnum):
     OUTCOME_ASSESSMENT = "outcome_assessment"
     """The Analyst's assessment of a Task's Outcome per Goal."""
 
+    LESSON_PROPOSAL = "lesson_proposal"
+    """The Analyst's proposal of Lessons Learned for the Packager to admit."""
+
 
 class OutcomeRating(StrEnum):
     """How well a Task went for one Goal."""
