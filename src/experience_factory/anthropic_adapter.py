@@ -4,6 +4,10 @@ Each call is one Messages API request: the instructions as the system prompt, th
 turn, the output schema as a JSON Schema output format, and the effort set explicitly. The model the
 response names is the model that actually produced the answer.
 
+The adapter holds no judge or model choice of its own: every call names its model and effort, which
+for a Judged Metric come from the judge in the Metric's definition (ADR-0005). Default judges, such
+as the Haiku 5.5 judge the Claude Code integration ships, are applied where Metrics are defined.
+
 Its one optional capability is a client-side refusal fallback: when configured, a request the model
 declines is made again with the fallback model, and the answer names that model, so a value it
 produced is flagged as coming from a model other than its judge. Batch execution is not built yet.
@@ -27,7 +31,6 @@ from experience_factory.foundation_model import (
     TokenUsage,
     is_same_model,
 )
-from experience_factory.gqm import Judge
 
 if TYPE_CHECKING:
     import anthropic
@@ -36,10 +39,6 @@ if TYPE_CHECKING:
     from experience_factory.traces import JsonValue
 
 PROVIDER = "anthropic"
-
-DEFAULT_JUDGE = Judge(provider=PROVIDER, model="claude-haiku-5-5", effort="medium")
-"""The judge the Claude Code integration ships for Judged Metrics (ADR-0005): Haiku 5.5, for
-high-volume judging, with its effort set explicitly rather than left to the API's default."""
 
 type _Effort = Literal["low", "medium", "high", "xhigh", "max"]
 

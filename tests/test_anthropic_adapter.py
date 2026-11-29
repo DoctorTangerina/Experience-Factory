@@ -17,7 +17,7 @@ from experience_factory import (
     ModelRequest,
     TokenUsage,
 )
-from experience_factory.anthropic_adapter import DEFAULT_JUDGE, AnthropicFoundationModel
+from experience_factory.anthropic_adapter import AnthropicFoundationModel
 
 SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -82,21 +82,20 @@ class FakeMessagesApi:
         return AnthropicFoundationModel(client, refusal_fallback=refusal_fallback)
 
 
-def test_the_claude_code_default_judge_is_haiku_5_5_with_an_explicit_effort() -> None:
-    assert DEFAULT_JUDGE.provider == "anthropic"
-    assert DEFAULT_JUDGE.model == "claude-haiku-5-5"
-    assert DEFAULT_JUDGE.effort
+@pytest.mark.parametrize(
+    ("model", "effort"), [("claude-haiku-5-5", "medium"), ("claude-sonnet-5-5", "low")]
+)
+def test_a_call_asks_the_model_it_names_at_its_effort_for_the_schema(
+    model: str, effort: str
+) -> None:
+    api = FakeMessagesApi(_message(model=model))
 
-
-def test_a_call_with_the_default_judge_asks_haiku_5_5_at_its_effort_for_the_schema() -> None:
-    api = FakeMessagesApi(_message(model="claude-haiku-5-5"))
-
-    api.adapter().complete(_request(DEFAULT_JUDGE.model, DEFAULT_JUDGE.effort))
+    api.adapter().complete(_request(model, effort))
 
     [sent] = api.requests
-    assert sent["model"] == "claude-haiku-5-5"
+    assert sent["model"] == model
     assert sent["output_config"] == {
-        "effort": DEFAULT_JUDGE.effort,
+        "effort": effort,
         "format": {"type": "json_schema", "schema": SCHEMA},
     }
     assert sent["system"] == "Score the plan from 1 to 5."

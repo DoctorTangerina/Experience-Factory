@@ -1,7 +1,7 @@
 """BS-001 (Judged Metrics): the Analyst assesses each Judged Metric of a Task's selected Goals with
 the judge its definition names, through the foundation-model boundary (ADR-0005), and records the
-value marked as Judged with the model that actually produced it. Token usage and cost are recorded
-per Analyst run.
+value marked as Judged with the model that actually produced it, flagged if that is not the judge's
+model. Token usage and cost are recorded per Analyst run.
 
 Driven through the core public API, with the deterministic fake foundation model at the boundary.
 """
@@ -96,6 +96,9 @@ def test_a_judged_metric_value_is_recorded_as_judged(
     assert (record.task_id, record.metric.id, record.value) == (task.id, metric.id, 4)
     assert record.is_judged
     assert experience_base.queued_for_analysis() == []
+
+
+# BS-001: A Judged Metric value produced by a model other than its judge is flagged
 
 
 def test_a_judged_value_records_the_judge_model_its_definition_names(
