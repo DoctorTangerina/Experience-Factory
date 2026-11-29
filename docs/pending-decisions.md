@@ -9,7 +9,7 @@ How to maintain this file:
 
 ## Human interface for approvals
 
-How a human approves proposed Project Goals, Questions and Metrics, defines and retires Organization Goals, and vetoes or fast-tracks Packages at any stage. It might be a CLI, issues in the tracker, a web page or files in the repo. It also covers how the human finds what is waiting for them: the core does not yet list pending proposals (#10).
+How a human approves proposed Project Goals, Questions and Metrics, defines and retires Organization Goals, and vetoes or fast-tracks Packages at any stage. It might be a CLI, issues in the tracker, a web page or files in the repo. It also covers how the human finds what is waiting for them: the core lists the Questions and Metrics the Analyst proposed per Task (`gqm_proposals`, #22) and tells any element's approval state, but it does not list everything pending across the Organization (#10).
 
 **Blocks:** Goal lifecycle, package validation fast-track and veto, conflict flags raised to a human.
 
@@ -56,7 +56,7 @@ Carried over from #19 (BS-002 Unresolved behavior). ADR-0010 settles how claims 
 
 A Task that ended can be reopened (#69), possibly after the Analyst analysed it and the Packager started packaging its Lessons Learned. Proposed direction, not yet decided: the Analyst analyses the whole Task again each time it ends, earlier Lessons Learned are kept, and the Packager supersedes any the new analysis replaces.
 
-Interim rule (#17): every end queues the Task for the Analyst again, a queued Task that is reopened before its analysis waits until it ends again, and a re-analysis records only the Metric values the Task does not have yet, so values from an earlier analysis are kept. Likewise, a Task's claim/Trace cross-check is recorded once, by the first analysis that has its Evidence Pack and its whole Trace (#19). Its Outcome, by contrast, gets a new revision from every completed analysis (ADR-0011, #20), and every completed analysis proposes its own Lessons Learned, keeping the earlier proposals (ADR-0012, #21). Whether and how the Packager supersedes a Lesson Learned a later analysis replaces is left to the Packager spec.
+Interim rule (#17): every end queues the Task for the Analyst again, a queued Task that is reopened before its analysis waits until it ends again, and a re-analysis records only the Metric values the Task does not have yet, so values from an earlier analysis are kept. Likewise, a Task's claim/Trace cross-check is recorded once, by the first analysis that has its Evidence Pack and its whole Trace (#19). Its Outcome, by contrast, gets a new revision from every completed analysis (ADR-0011, #20), and every completed analysis proposes its own Lessons Learned and its own Questions and Metrics, keeping the earlier proposals (ADR-0012, #21; ADR-0013, #22). Whether and how the Packager supersedes a Lesson Learned a later analysis replaces is left to the Packager spec.
 
 **Blocks:** Analyst handling of reopened Tasks (Analyst spec).
 
