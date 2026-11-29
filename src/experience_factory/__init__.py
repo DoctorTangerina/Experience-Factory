@@ -48,9 +48,11 @@ from experience_factory.foundation_model import (
     UnknownProviderError,
 )
 from experience_factory.gqm import (
+    ApprovalState,
     ApprovalStateError,
     Goal,
     GoalStatement,
+    GqmElement,
     GqmPlanError,
     IncompleteJudgeError,
     Judge,
@@ -63,6 +65,7 @@ from experience_factory.gqm import (
     UnknownComputationError,
     UnknownElementError,
 )
+from experience_factory.gqm_proposals import GqmProposal
 from experience_factory.harness_adapters import (
     HarnessCapabilities,
     HarnessCapability,
@@ -115,6 +118,7 @@ __all__ = [
     "AnalysisFailedError",
     "AnalystRun",
     "ApplicabilityScope",
+    "ApprovalState",
     "ApprovalStateError",
     "AssessmentSource",
     "AttributeValue",
@@ -145,7 +149,9 @@ __all__ = [
     "GoalAssessment",
     "GoalOutsideProjectError",
     "GoalStatement",
+    "GqmElement",
     "GqmPlanError",
+    "GqmProposal",
     "HarnessCapabilities",
     "HarnessCapability",
     "HygieneCheck",

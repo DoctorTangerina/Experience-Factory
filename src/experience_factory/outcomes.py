@@ -35,6 +35,10 @@ class ExperienceFactoryStep(StrEnum):
     LESSON_PROPOSAL = "lesson_proposal"
     """The Analyst's proposal of Lessons Learned for the Packager to admit."""
 
+    GQM_PROPOSAL = "gqm_proposal"
+    """The Analyst's proposal of Questions and Metrics for a human to approve. Its model is also the
+    judge of the Judged Metrics it proposes (ADR-0013)."""
+
 
 class OutcomeRating(StrEnum):
     """How well a Task went for one Goal."""

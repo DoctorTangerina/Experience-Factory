@@ -35,6 +35,7 @@ from experience_factory.gqm import (
     Question,
     UnknownElementError,
 )
+from experience_factory.gqm_proposals import GqmProposal
 from experience_factory.harness_adapters import HarnessCapability
 from experience_factory.lessons import LessonLearnedProposal
 from experience_factory.outcomes import (
@@ -354,6 +355,28 @@ CREATE TABLE IF NOT EXISTS lesson_proposal_goals (
     FOREIGN KEY (goal_id, goal_version) REFERENCES goals (id, version)
 );
 
+-- The Questions and Metrics the Analyst proposed to the GQM plan, in the order proposed (ADR-0013).
+-- A proposal is a new Question (question_id) with its Metrics, or one Metric for a Question in
+-- force (question_id NULL); its elements are in questions and metrics at version 1, where their
+-- approval state lives. Rows are never deleted; evidence is a JSON list.
+CREATE TABLE IF NOT EXISTS gqm_proposals (
+    id          TEXT    NOT NULL PRIMARY KEY,
+    task_id     TEXT    NOT NULL REFERENCES task_starts (task_id),
+    question_id TEXT,
+    rationale   TEXT    NOT NULL,
+    evidence    TEXT    NOT NULL,
+    model       TEXT    NOT NULL,
+    proposed_at TEXT    NOT NULL,
+    seq         INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS gqm_proposal_metrics (
+    proposal_id TEXT    NOT NULL REFERENCES gqm_proposals (id),
+    position    INTEGER NOT NULL,
+    metric_id   TEXT    NOT NULL,
+    PRIMARY KEY (proposal_id, position)
+);
+
 -- Each Task's Evidence Pack, as submitted by its Harness Adapter: at most one per Task.
 CREATE TABLE IF NOT EXISTS evidence_packs (
     task_id   TEXT NOT NULL PRIMARY KEY REFERENCES task_boundaries (id),
@@ -487,23 +510,26 @@ class SqliteStore:
         return goal
 
     def add_question(self, goal_id: str, *, text: str, state: ApprovalState) -> Question:
+        question = Question(id=uuid.uuid4().hex, version=1, goal_id=goal_id, text=text)
         with self._conn:
-            goal_version = self._latest_version(GqmElement.GOAL, goal_id)
-            question = Question(id=uuid.uuid4().hex, version=1, goal_id=goal_id, text=text)
-            self._conn.execute(
-                "INSERT INTO questions (id, version, goal_id, goal_version, text, state, seq)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (
-                    question.id,
-                    question.version,
-                    goal_id,
-                    goal_version,
-                    question.text,
-                    state.value,
-                    self._next_seq("questions"),
-                ),
-            )
+            self._insert_question(question, state)
         return question
+
+    def _insert_question(self, question: Question, state: ApprovalState) -> None:
+        """Store a new Question under its Goal's latest version. Call inside a transaction."""
+        self._conn.execute(
+            "INSERT INTO questions (id, version, goal_id, goal_version, text, state, seq)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                question.id,
+                question.version,
+                question.goal_id,
+                self._latest_version(GqmElement.GOAL, question.goal_id),
+                question.text,
+                state.value,
+                self._next_seq("questions"),
+            ),
+        )
 
     def add_question_version(self, question_id: str, text: str) -> Question:
         with self._conn:
@@ -616,6 +642,20 @@ class SqliteStore:
     def list_project_goals_in_force(self, project: str) -> list[Goal]:
         return self._goals_in_force("level = ? AND project = ?", _GoalLevel.PROJECT.value, project)
 
+    def list_question_texts(self, goal_id: str) -> list[str]:
+        rows = self._conn.execute(
+            "SELECT text FROM questions q WHERE goal_id = ?"
+            " AND version = (SELECT MAX(version) FROM questions WHERE id = q.id) ORDER BY seq",
+            (goal_id,),
+        ).fetchall()
+        return [row["text"] for row in rows]
+
+    def list_metric_names(self, question_id: str) -> list[str]:
+        rows = self._conn.execute(
+            "SELECT DISTINCT name FROM metrics WHERE question_id = ? ORDER BY seq", (question_id,)
+        ).fetchall()
+        return [row["name"] for row in rows]
+
     def list_metrics_in_force(self, question_id: str) -> list[Metric]:
         question_version = self._latest_version(GqmElement.QUESTION, question_id)
         if not self._exists(
@@ -680,6 +720,15 @@ class SqliteStore:
             (goal_id, version),
         ).fetchone()
         return _goal_from(row)
+
+    def _question(self, question_id: str, version: int) -> Question:
+        row = self._conn.execute(
+            "SELECT id, version, goal_id, text FROM questions WHERE id = ? AND version = ?",
+            (question_id, version),
+        ).fetchone()
+        return Question(
+            id=row["id"], version=row["version"], goal_id=row["goal_id"], text=row["text"]
+        )
 
     def _metric(self, metric_id: str, version: int) -> Metric:
         row = self._conn.execute(
@@ -1001,12 +1050,71 @@ class SqliteStore:
         assessments: Sequence[GoalAssessment] | None,
         signals_considered: int,
         lessons: Sequence[LessonLearnedProposal],
+        gqm_proposals: Sequence[GqmProposal],
     ) -> None:
         with self._conn:
             if assessments is not None:
                 self._insert_outcome_revision(task_id, recorded_at, assessments, signals_considered)
             for lesson in lessons:
                 self._insert_lesson_proposal(lesson)
+            for proposal in gqm_proposals:
+                self._insert_gqm_proposal(proposal)
+
+    def _insert_gqm_proposal(self, proposal: GqmProposal) -> None:
+        proposal_id = str(uuid.uuid4())
+        if proposal.question is not None:
+            self._insert_question(proposal.question, ApprovalState.PROPOSED)
+        for metric in proposal.metrics:
+            self._insert_metric(metric, ApprovalState.PROPOSED, self._next_seq("metrics"))
+        self._conn.execute(
+            "INSERT INTO gqm_proposals (id, task_id, question_id, rationale, evidence, model,"
+            " proposed_at, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                proposal_id,
+                proposal.task_id,
+                None if proposal.question is None else proposal.question.id,
+                proposal.rationale,
+                json.dumps(list(proposal.evidence), ensure_ascii=False),
+                proposal.model,
+                proposal.proposed_at.isoformat(),
+                self._next_seq("gqm_proposals"),
+            ),
+        )
+        self._conn.executemany(
+            "INSERT INTO gqm_proposal_metrics (proposal_id, position, metric_id) VALUES (?, ?, ?)",
+            [
+                (proposal_id, position, metric.id)
+                for position, metric in enumerate(proposal.metrics)
+            ],
+        )
+
+    def gqm_proposals(self, task_id: str) -> list[GqmProposal]:
+        rows = self._conn.execute(
+            "SELECT id, task_id, question_id, rationale, evidence, model, proposed_at"
+            " FROM gqm_proposals WHERE task_id = ? ORDER BY seq",
+            (task_id,),
+        ).fetchall()
+        return [
+            GqmProposal(
+                task_id=row["task_id"],
+                question=None
+                if row["question_id"] is None
+                else self._question(row["question_id"], 1),
+                metrics=tuple(
+                    self._metric(metric["metric_id"], 1)
+                    for metric in self._conn.execute(
+                        "SELECT metric_id FROM gqm_proposal_metrics"
+                        " WHERE proposal_id = ? ORDER BY position",
+                        (row["id"],),
+                    )
+                ),
+                rationale=row["rationale"],
+                evidence=tuple(json.loads(row["evidence"])),
+                model=row["model"],
+                proposed_at=datetime.fromisoformat(row["proposed_at"]),
+            )
+            for row in rows
+        ]
 
     def _insert_lesson_proposal(self, lesson: LessonLearnedProposal) -> None:
         proposal_id = str(uuid.uuid4())

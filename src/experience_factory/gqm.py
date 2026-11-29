@@ -229,6 +229,9 @@ class GqmPlan:
         ):
             raise ApprovalStateError(f"{element} {element_id!r} is {current}; it cannot be {new}")
 
+    def approval_state(self, element: GqmElement, element_id: str) -> ApprovalState:
+        return self._store.approval_state(element, element_id)
+
     def redefine_goal(self, goal_id: str, statement: GoalStatement) -> Goal:
         self._check_redefinable(GqmElement.GOAL, goal_id)
         return self._store.add_goal_version(goal_id, statement)
@@ -253,6 +256,14 @@ class GqmPlan:
 
     def selectable_project_goals(self, project: str) -> list[Goal]:
         return self._store.list_project_goals_in_force(project)
+
+    def question_texts(self, goal_id: str) -> list[str]:
+        """The texts of the Goal's Questions in any approval state, at their latest versions."""
+        return self._store.list_question_texts(goal_id)
+
+    def metric_names(self, question_id: str) -> list[str]:
+        """The names of the Question's Metrics in any approval state."""
+        return self._store.list_metric_names(question_id)
 
     def metrics_in_force(self, question_id: str) -> list[Metric]:
         return self._store.list_metrics_in_force(question_id)
