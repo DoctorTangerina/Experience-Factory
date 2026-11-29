@@ -39,18 +39,17 @@ Carried over from #15 (BS-002). A Harness Adapter submits a Task's Evidence Pack
 - What happens when a Task ends with no Evidence Pack. Ending a Task does not check for one today, and `evidence_pack()` answers None for such a Task. Options are refusing to end the Task, or ending it and flagging the missing pack to the Analyst.
 - Whether Evidence Packs are scrubbed of secrets like Traces are. Their commands, pointers and free text could hold a credential. The core stores them as submitted.
 
-Until this is decided, the Analyst does not cross-check a Task with no Evidence Pack, and the `evidence_pack.claim_trace_mismatches` Metric records no value for it (#19). The cross-check compares a pack's commands in scrubbed form, since the Trace it is checked against is scrubbed.
+The Analyst's side of a missing Evidence Pack is settled (#78, spec #3 BS-002): the Analyst does not cross-check a Task with no Evidence Pack, and the `evidence_pack.claim_trace_mismatches` Metric records no value for it. What is still open is whether ending a Task without one should be refused or flagged. The cross-check compares a pack's commands in scrubbed form, since the Trace it is checked against is scrubbed.
 
-**Blocks:** a scenario for a missing Evidence Pack; Analyst handling of Tasks without one; scrubbing beyond Traces.
+**Blocks:** a Task ingestion scenario for ending a Task with no Evidence Pack; scrubbing beyond Traces.
 
 ## Claim/Trace cross-check edge cases
 
 Carried over from #19 (BS-002 Unresolved behavior). ADR-0010 settles how claims are checked against the last run of their cited command. Still undecided:
 - Comparing a claim's cited outputs with what the Trace recorded. The spec's Implementation Decision names outputs alongside commands and exit codes, but no rule was agreed.
 - A NOT_RUN claim whose cited command ran after the change it is meant to verify. A harness-neutral Trace cannot tell when a change happened, so NOT_RUN is taken at its word. Revisit if the Trace schema ever marks changes.
-- A claim citing an evidence id that names no evidence item in the manifest. The cross-check skips it, as if it cited no command; the core does not check the ids when the pack is submitted.
 
-**Blocks:** output comparison in the cross-check; checking NOT_RUN claims; refusing or flagging dangling evidence ids.
+**Blocks:** output comparison in the cross-check; checking NOT_RUN claims.
 
 ## Analysing a reopened Task
 
@@ -58,7 +57,9 @@ A Task that ended can be reopened (#69), possibly after the Analyst analysed it 
 
 Interim rule (#17): every end queues the Task for the Analyst again, a queued Task that is reopened before its analysis waits until it ends again, and a re-analysis records only the Metric values the Task does not have yet, so values from an earlier analysis are kept. Likewise, a Task's claim/Trace cross-check is recorded once, by the first analysis that has its Evidence Pack and its whole Trace (#19). Its Outcome, by contrast, gets a new revision from every completed analysis (ADR-0011, #20), and every completed analysis proposes its own Lessons Learned and its own Questions and Metrics, keeping the earlier proposals (ADR-0012, #21; ADR-0013, #22). Whether and how the Packager supersedes a Lesson Learned a later analysis replaces is left to the Packager spec.
 
-**Blocks:** Analyst handling of reopened Tasks (Analyst spec).
+A consequence the spec #3 code review found (#78): because a re-analysis keeps the first values, the Outcome a reopened Task's re-analysis revises is assessed from Metric values of the Task's first end, such as a stale tool-call count. Recomputing them means letting a Task record a Metric value once per analysis, which changes the Data Package value rules (spec #1).
+
+**Blocks:** Analyst handling of reopened Tasks (Analyst spec, #3); recording a Metric value per analysis (GQM plan and Data Packages spec, #1); superseding replaced Lessons Learned (Packager spec, #4).
 
 ## Outcome: human judgment and other downstream signals
 
@@ -95,7 +96,9 @@ ADR-0004 decides there is a scheduled timer, a systemd user timer or cron, that 
 
 Token usage and cost are recorded per Analyst run, one analysis of one Task, per model actually used (#18). ADR-0005 also says they are Metrics in the system's own GQM plan, per run, per Task and per role, and that plan does not exist yet. Still undecided: which Goal and Questions they answer, how per-role cost is recorded once the Advisor and Packager make LLM calls, and how prices are kept current (the Anthropic adapter holds a price table; a model it cannot price records an unknown cost).
 
-**Blocks:** self-evaluation of what the Experience Factory costs.
+Recording cost per Task and as Metrics was moved out of the Analyst spec to the Self-evaluation spec (#6) in #78; spec #3 keeps only the per-run recording.
+
+**Blocks:** self-evaluation of what the Experience Factory costs (#6).
 
 ## Offline replay benchmark
 

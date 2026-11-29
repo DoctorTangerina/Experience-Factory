@@ -26,3 +26,4 @@ We chose a convention on tool calls because it costs Harness Adapters, the Trace
 - The Evidence Pack's stored form gained `expected_exit_code` (version 2). Version 1 packs decode with 0.
 - A Task is cross-checked once, by the first analysis that has its Evidence Pack and its whole Trace. A Task with no Evidence Pack, or whose Trace retention has reduced, is not cross-checked, and the mismatch Metric records no value for it.
 - Comparing cited outputs, and how a NOT_RUN claim could be checked once the Trace marks changes, are left open (`docs/pending-decisions.md`).
+- Amended in #78 (spec #3 code review follow-up): a claim citing an evidence id that names no evidence item in the Evidence Pack's manifest is a mismatch for that evidence id, whatever the claim's status, with its own reason (evidence not found). It counts toward the Metric like any other mismatch. Submitting the Evidence Pack still does not check the ids.
