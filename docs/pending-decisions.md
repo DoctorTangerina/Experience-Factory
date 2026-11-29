@@ -39,13 +39,24 @@ Carried over from #15 (BS-002). A Harness Adapter submits a Task's Evidence Pack
 - What happens when a Task ends with no Evidence Pack. Ending a Task does not check for one today, and `evidence_pack()` answers None for such a Task. Options are refusing to end the Task, or ending it and flagging the missing pack to the Analyst.
 - Whether Evidence Packs are scrubbed of secrets like Traces are. Their commands, pointers and free text could hold a credential. The core stores them as submitted.
 
+Until this is decided, the Analyst does not cross-check a Task with no Evidence Pack, and the `evidence_pack.claim_trace_mismatches` Metric records no value for it (#19). The cross-check compares a pack's commands in scrubbed form, since the Trace it is checked against is scrubbed.
+
 **Blocks:** a scenario for a missing Evidence Pack; Analyst handling of Tasks without one; scrubbing beyond Traces.
+
+## Claim/Trace cross-check edge cases
+
+Carried over from #19 (BS-002 Unresolved behavior). ADR-0010 settles how claims are checked against the last run of their cited command. Still undecided:
+- Comparing a claim's cited outputs with what the Trace recorded. The spec's Implementation Decision names outputs alongside commands and exit codes, but no rule was agreed.
+- A NOT_RUN claim whose cited command ran after the change it is meant to verify. A harness-neutral Trace cannot tell when a change happened, so NOT_RUN is taken at its word. Revisit if the Trace schema ever marks changes.
+- A claim citing an evidence id that names no evidence item in the manifest. The cross-check skips it, as if it cited no command; the core does not check the ids when the pack is submitted.
+
+**Blocks:** output comparison in the cross-check; checking NOT_RUN claims; refusing or flagging dangling evidence ids.
 
 ## Analysing a reopened Task
 
 A Task that ended can be reopened (#69), possibly after the Analyst analysed it and the Packager started packaging its Lessons Learned. Proposed direction, not yet decided: the Analyst analyses the whole Task again each time it ends, earlier Lessons Learned are kept, and the Packager supersedes any the new analysis replaces.
 
-Interim rule (#17): every end queues the Task for the Analyst again, a queued Task that is reopened before its analysis waits until it ends again, and a re-analysis records only the Metric values the Task does not have yet, so values from an earlier analysis are kept.
+Interim rule (#17): every end queues the Task for the Analyst again, a queued Task that is reopened before its analysis waits until it ends again, and a re-analysis records only the Metric values the Task does not have yet, so values from an earlier analysis are kept. Likewise, a Task's claim/Trace cross-check is recorded once, by the first analysis that has its Evidence Pack and its whole Trace (#19).
 
 **Blocks:** Analyst handling of reopened Tasks (Analyst spec).
 

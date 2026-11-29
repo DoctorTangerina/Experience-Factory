@@ -146,7 +146,7 @@ A GQM metric: a defined, versioned measurement that answers a Question. A Metric
 _Avoid_: KPI, stat
 
 **Objective Metric**:
-A Metric computed deterministically from Traces or downstream signals, by the built-in computation its definition names. An Objective Metric that names no computation is not extracted.
+A Metric computed deterministically from Traces, Evidence Packs or downstream signals, by the built-in computation its definition names. An Objective Metric that names no computation is not extracted.
 
 **Judged Metric**:
 A Metric assessed by an LLM against a rubric. The judge's identity (provider, model, effort) is part of the Metric's definition. Anything relying on a Judged Metric is flagged as such.
