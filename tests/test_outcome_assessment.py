@@ -286,7 +286,7 @@ def test_each_analysis_of_a_reopened_task_revises_its_outcome(
     assert outcome.downstream_signals == ()
 
 
-def test_a_failed_outcome_assessment_records_no_revision_and_keeps_the_task_queued(
+def test_a_failed_analysis_records_no_outcome_revision(
     experience_base: ArrangeableExperienceBase,
     adapter: FakeHarnessAdapter,
     fake_model: FakeFoundationModel,
@@ -335,7 +335,7 @@ def test_a_task_with_no_recorded_start_has_no_outcome(
     assert experience_base.outcome(task.id) is None
 
 
-def test_a_retired_goal_gets_no_assessment(
+def test_a_selected_goal_no_longer_in_force_gets_no_assessment(
     experience_base: ArrangeableExperienceBase, adapter: FakeHarnessAdapter
 ) -> None:
     kept = define_project_goal(experience_base, issue="flaky test reruns")
