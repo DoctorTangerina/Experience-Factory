@@ -1,6 +1,7 @@
 """Experience Factory: long-term memory for LLM-based agents after Basili's Experience Factory."""
 
 from experience_factory.analyst import AnalysisFailedError, AnalystRun, ModelUsage
+from experience_factory.claim_cross_check import ClaimTraceMismatch, MismatchReason
 from experience_factory.clock import Clock
 from experience_factory.core import ExperienceBase, open_experience_base
 from experience_factory.data_packages import (
@@ -109,6 +110,7 @@ __all__ = [
     "Characterization",
     "Claim",
     "ClaimStatus",
+    "ClaimTraceMismatch",
     "Clock",
     "CodingProfile",
     "ConflictingContinuationError",
@@ -142,6 +144,7 @@ __all__ = [
     "Metric",
     "MetricDefinition",
     "MetricKind",
+    "MismatchReason",
     "MissingJudgeError",
     "MissingJudgeModelError",
     "MissingReasonError",

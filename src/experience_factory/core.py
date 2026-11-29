@@ -10,6 +10,7 @@ from typing import Self
 
 from experience_factory.analysis_worker import StartAnalyst, detached_analyst_worker
 from experience_factory.analyst import Analyst, AnalystRun
+from experience_factory.claim_cross_check import ClaimTraceMismatch
 from experience_factory.clock import Clock, utc_now
 from experience_factory.data_packages import Characterization, DataPackageRecord, DataPackages
 from experience_factory.evidence_packs import EvidencePack, EvidencePacks
@@ -324,7 +325,9 @@ class ExperienceBase:
         in the order queued: record the Metric values of each Task's selected Goals in force in the
         Data Packages. Objective Metric values are computed from the Task's Trace; Judged Metric
         values are assessed against their rubric, from the Trace and Evidence Pack, by the judge
-        each Metric's definition names, and record the model that actually produced them.
+        each Metric's definition names, and record the model that actually produced them. Each
+        Task's Evidence Pack claims are checked against its Trace, and the claim/Trace mismatches
+        found are recorded (`claim_trace_mismatches`).
 
         The detached worker a Task's end starts runs this for that Task; the scheduled timer runs
         it for every queued Task, retrying work a worker did not finish (ADR-0004). A Task reopened
@@ -344,6 +347,19 @@ class ExperienceBase:
         """Every Analyst run, one analysis of one Task, in the order run: whether it completed and
         the tokens it used, with their cost, per model actually used."""
         return self._analyst.runs()
+
+    def claim_trace_mismatches(self, task_id: str) -> list[ClaimTraceMismatch]:
+        """The claim/Trace mismatches the Analyst recorded for the Task with id `task_id`, in the
+        order of its Evidence Pack's claims: one per claim and cited evidence item that does not
+        match the Trace, with the reasons it does not. None if none were found, or if the Task has
+        not been cross-checked.
+
+        The Trace records a command run as a tool call whose arguments hold the `command` and whose
+        result holds its `exit_code`. Each cited command is compared with its last run: a PASS or
+        FAIL claim is contradicted by its command exiting, respectively, with a code other than or
+        equal to the evidence item's expected exit code.
+        """
+        return self._analyst.claim_trace_mismatches(task_id)
 
     # Harness Adapter capabilities
 

@@ -14,6 +14,7 @@ from enum import StrEnum
 from pathlib import Path
 
 from experience_factory.analyst import AnalystRun, ModelUsage, QueuedAnalysis
+from experience_factory.claim_cross_check import ClaimTraceMismatch, MismatchReason
 from experience_factory.data_packages import (
     AttributeValue,
     Characterization,
@@ -255,6 +256,24 @@ CREATE TABLE IF NOT EXISTS analyst_run_usage (
     output_tokens INTEGER NOT NULL,
     cost_usd      REAL,
     PRIMARY KEY (run_id, position)
+);
+
+-- The Tasks whose Evidence Pack claims the Analyst checked against the Trace, and the claim/Trace
+-- mismatches each check found, one row per claim and evidence item; reasons is a JSON list.
+CREATE TABLE IF NOT EXISTS claim_cross_checks (
+    task_id TEXT NOT NULL PRIMARY KEY REFERENCES task_boundaries (id)
+);
+
+CREATE TABLE IF NOT EXISTS claim_trace_mismatches (
+    task_id          TEXT    NOT NULL REFERENCES claim_cross_checks (task_id),
+    position         INTEGER NOT NULL,
+    claim_id         TEXT    NOT NULL,
+    evidence_id      TEXT    NOT NULL,
+    command          TEXT    NOT NULL,
+    reasons          TEXT    NOT NULL,
+    span             TEXT,
+    traced_exit_code INTEGER,
+    PRIMARY KEY (task_id, position)
 );
 
 -- Each Task's Evidence Pack, as submitted by its Harness Adapter: at most one per Task.
@@ -840,6 +859,50 @@ class SqliteStore:
                 ),
             )
             for run in runs
+        ]
+
+    # The claim/Trace cross-check
+
+    def add_claim_cross_check(self, task_id: str, mismatches: Sequence[ClaimTraceMismatch]) -> None:
+        with self._conn:
+            self._conn.execute("INSERT INTO claim_cross_checks (task_id) VALUES (?)", (task_id,))
+            self._conn.executemany(
+                "INSERT INTO claim_trace_mismatches (task_id, position, claim_id, evidence_id,"
+                " command, reasons, span, traced_exit_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (
+                        task_id,
+                        position,
+                        mismatch.claim_id,
+                        mismatch.evidence_id,
+                        mismatch.command,
+                        json.dumps([reason.value for reason in mismatch.reasons]),
+                        mismatch.span,
+                        mismatch.traced_exit_code,
+                    )
+                    for position, mismatch in enumerate(mismatches)
+                ],
+            )
+
+    def has_claim_cross_check(self, task_id: str) -> bool:
+        return self._exists("SELECT 1 FROM claim_cross_checks WHERE task_id = ?", task_id)
+
+    def claim_trace_mismatches(self, task_id: str) -> list[ClaimTraceMismatch]:
+        rows = self._conn.execute(
+            "SELECT claim_id, evidence_id, command, reasons, span, traced_exit_code"
+            " FROM claim_trace_mismatches WHERE task_id = ? ORDER BY position",
+            (task_id,),
+        ).fetchall()
+        return [
+            ClaimTraceMismatch(
+                claim_id=row["claim_id"],
+                evidence_id=row["evidence_id"],
+                command=row["command"],
+                reasons=tuple(MismatchReason(reason) for reason in json.loads(row["reasons"])),
+                span=row["span"],
+                traced_exit_code=row["traced_exit_code"],
+            )
+            for row in rows
         ]
 
     def find_task(self, task_id: str) -> Task | None:
