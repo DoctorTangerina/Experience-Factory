@@ -15,7 +15,9 @@ from experience_factory import (
     ClaimStatus,
     EvidenceItem,
     EvidencePack,
+    Goal,
     Manifest,
+    Metric,
     MetricKind,
     MismatchReason,
     PlanLedger,
@@ -96,6 +98,25 @@ def _analysed_task(
     adapter.end_task(task)
     experience_base.run_analyst(task.id)
     return task
+
+
+def _mismatch_metric(experience_base: ArrangeableExperienceBase) -> tuple[Goal, Metric]:
+    """The Objective Metric "claims mismatching the Trace", and the Goal it measures."""
+    goal = define_project_goal(experience_base, issue="unverified claims")
+    question = experience_base.add_question(
+        goal.id, text="How often do the Project Agent's claims mismatch the Trace?"
+    )
+    metric = experience_base.add_metric(
+        question.id,
+        name="claims mismatching the Trace",
+        definition="Number of Evidence Pack claims with at least one claim/Trace mismatch.",
+        kind=MetricKind.OBJECTIVE,
+        computation="evidence_pack.claim_trace_mismatches",
+    )
+    return goal, metric
+
+
+# BS-002: Claims are checked against the Trace
 
 
 def test_a_pass_claim_whose_cited_command_failed_in_the_trace_is_a_mismatch(
@@ -299,20 +320,33 @@ def test_a_claim_citing_no_command_is_not_checked(
     assert experience_base.claim_trace_mismatches(task.id) == []
 
 
+@pytest.mark.parametrize("status", list(ClaimStatus))
+def test_a_claim_citing_an_evidence_item_the_evidence_pack_does_not_have_is_a_mismatch(
+    experience_base: ArrangeableExperienceBase, adapter: FakeHarnessAdapter, status: ClaimStatus
+) -> None:
+    claim = Claim(
+        id="CLM-001",
+        requirement="The flaky test passes",
+        status=status,
+        evidence_ids=("EVD-404", "EVD-404"),
+    )
+    task = _analysed_task(
+        experience_base,
+        adapter,
+        pack=replace(_pack(status), claims=(claim,)),
+        runs=(_run(RUN_TESTS, exit_code=0),),
+    )
+
+    [mismatch] = experience_base.claim_trace_mismatches(task.id)
+    assert (mismatch.claim_id, mismatch.evidence_id) == ("CLM-001", "EVD-404")
+    assert mismatch.reasons == (MismatchReason.EVIDENCE_NOT_FOUND,)
+    assert (mismatch.command, mismatch.span, mismatch.traced_exit_code) == (None, None, None)
+
+
 def test_claim_trace_mismatches_are_available_as_a_metric(
     experience_base: ArrangeableExperienceBase, adapter: FakeHarnessAdapter
 ) -> None:
-    goal = define_project_goal(experience_base, issue="unverified claims")
-    question = experience_base.add_question(
-        goal.id, text="How often do the Project Agent's claims mismatch the Trace?"
-    )
-    metric = experience_base.add_metric(
-        question.id,
-        name="claims mismatching the Trace",
-        definition="Number of Evidence Pack claims with at least one claim/Trace mismatch.",
-        kind=MetricKind.OBJECTIVE,
-        computation="evidence_pack.claim_trace_mismatches",
-    )
+    goal, metric = _mismatch_metric(experience_base)
     task = open_started_task(experience_base, goal_ids=[goal.id])
     adapter.hand_over(
         task,
@@ -353,6 +387,40 @@ def test_claim_trace_mismatches_are_available_as_a_metric(
 
     [record] = experience_base.data_package_records()
     assert (record.task_id, record.metric.id, record.value) == (task.id, metric.id, 2)
+
+
+def test_a_claim_citing_several_missing_evidence_items_counts_once_in_the_metric(
+    experience_base: ArrangeableExperienceBase, adapter: FakeHarnessAdapter
+) -> None:
+    goal, _ = _mismatch_metric(experience_base)
+    task = open_started_task(experience_base, goal_ids=[goal.id])
+    claim = Claim(
+        id="CLM-001",
+        requirement="The flaky test passes",
+        status=ClaimStatus.NOT_RUN,
+        evidence_ids=("EVD-404", "EVD-405"),
+    )
+    adapter.submit(task, replace(_pack(ClaimStatus.NOT_RUN), claims=(claim,)))
+    adapter.end_task(task)
+
+    experience_base.run_analyst(task.id)
+
+    assert len(experience_base.claim_trace_mismatches(task.id)) == 2
+    assert [record.value for record in experience_base.data_package_records()] == [1]
+
+
+def test_a_task_with_no_evidence_pack_gets_no_value_for_claim_trace_mismatches(
+    experience_base: ArrangeableExperienceBase, adapter: FakeHarnessAdapter
+) -> None:
+    goal, _ = _mismatch_metric(experience_base)
+    task = open_started_task(experience_base, goal_ids=[goal.id])
+    adapter.hand_over(task, TraceSegment(events=(_run(RUN_TESTS, exit_code=0),)))
+    adapter.end_task(task)
+
+    experience_base.run_analyst(task.id)
+
+    assert [run.completed for run in experience_base.analyst_runs()] == [True]
+    assert experience_base.data_package_records() == []
 
 
 # A Task ended again after a reopening (interim rule; docs/pending-decisions.md)

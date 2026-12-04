@@ -280,7 +280,7 @@ CREATE TABLE IF NOT EXISTS claim_trace_mismatches (
     position         INTEGER NOT NULL,
     claim_id         TEXT    NOT NULL,
     evidence_id      TEXT    NOT NULL,
-    command          TEXT    NOT NULL,
+    command          TEXT,
     reasons          TEXT    NOT NULL,
     span             TEXT,
     traced_exit_code INTEGER,

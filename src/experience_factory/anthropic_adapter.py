@@ -10,7 +10,7 @@ as the Haiku 5.5 judge the Claude Code integration ships, are applied where Metr
 
 Its one optional capability is a client-side refusal fallback: when configured, a request the model
 declines is made again with the fallback model, and the answer names that model, so a value it
-produced is flagged as coming from a model other than its judge. Batch execution is not built yet.
+produced is flagged as coming from a model other than its judge.
 
 The SDK is imported, and the client created, only when the first call is made: opening the core, as
 every Harness Adapter hook does, needs neither the SDK's import time nor credentials.
