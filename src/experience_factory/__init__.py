@@ -75,7 +75,6 @@ from experience_factory.outcomes import (
     AssessmentSource,
     DownstreamSignal,
     DownstreamSignalKind,
-    ExperienceFactoryStep,
     GoalAssessment,
     Outcome,
     OutcomeRating,
@@ -92,6 +91,11 @@ from experience_factory.packages import (
     ReplacementError,
     StateChange,
     UnknownPackageError,
+)
+from experience_factory.step_models import (
+    ExperienceFactoryStep,
+    IncompleteStepModelError,
+    StepModel,
 )
 from experience_factory.tasks import (
     ConflictingContinuationError,
@@ -157,6 +161,7 @@ __all__ = [
     "HygieneCheck",
     "IncompleteJudgeError",
     "IncompleteModelOutputError",
+    "IncompleteStepModelError",
     "InvalidClaimStatusError",
     "InvalidModelOutputError",
     "InvalidRetentionWindowError",
@@ -193,6 +198,7 @@ __all__ = [
     "RepositoryRevisions",
     "RisksAndAssumptions",
     "StateChange",
+    "StepModel",
     "Task",
     "TaskBoundaryError",
     "TaskNeverEndedError",

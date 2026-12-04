@@ -34,10 +34,11 @@ from experience_factory.harness_adapters import (
     HarnessCapability,
 )
 from experience_factory.lessons import LessonLearnedProposal
-from experience_factory.outcomes import DownstreamSignalKind, ExperienceFactoryStep, Outcome
+from experience_factory.outcomes import DownstreamSignalKind, Outcome
 from experience_factory.packager import Packager
 from experience_factory.packages import ExperienceBasePackages, Package, PackageState
 from experience_factory.sqlite_store import SqliteStore
+from experience_factory.step_models import ExperienceFactoryStep, StepModel, StepModels
 from experience_factory.storage import Store
 from experience_factory.tasks import Task, TaskBoundaries
 from experience_factory.trace_retention import TraceRetention
@@ -68,6 +69,7 @@ class ExperienceBase:
         self._evidence_packs = EvidencePacks(store, store)
         self._packages = ExperienceBasePackages(store)
         self._packager = Packager()
+        self._step_models = StepModels(store)
         self._analyst = Analyst(
             store,
             store,
@@ -75,6 +77,7 @@ class ExperienceBase:
             self._traces,
             self._evidence_packs,
             self._data_packages,
+            self._step_models,
             FoundationModels(foundation_models),
             clock,
         )
@@ -362,16 +365,15 @@ class ExperienceBase:
         the tokens it used, with their cost, per model actually used."""
         return self._analyst.runs()
 
-    def set_step_model(self, step: ExperienceFactoryStep, model: Judge) -> None:
-        """Make `model` (provider, model and effort) the Organization's model for the Experience
-        Factory's LLM step `step` (a human's operation, ADR-0005). A later setting replaces the
-        earlier one. A step with no model is not run: without a model for the Outcome step, the
-        Analyst assesses no Outcomes."""
-        self._store.put_step_model(step, model)
+    def set_step_model(self, step: ExperienceFactoryStep, model: StepModel) -> None:
+        """Make `model` the Organization's Step Model for the Experience Factory's LLM step `step`
+        (a human's operation, ADR-0005). A later setting replaces the earlier one. A step with no
+        model is not run: without a model for the Outcome step, the Analyst assesses no Outcomes."""
+        self._step_models.set_model(step, model)
 
-    def step_model(self, step: ExperienceFactoryStep) -> Judge | None:
-        """The Organization's model for `step`, or None if none was set."""
-        return self._store.step_model(step)
+    def step_model(self, step: ExperienceFactoryStep) -> StepModel | None:
+        """The Organization's Step Model for `step`, or None if none was set."""
+        return self._step_models.model(step)
 
     def report_downstream_signal(
         self, task_id: str, kind: DownstreamSignalKind, *, reference: str

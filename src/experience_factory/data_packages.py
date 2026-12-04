@@ -191,5 +191,6 @@ class DataPackages:
         """Whether the Task already has a value for this Metric version."""
         return self._store.has_metric_value(task_id, metric_id, metric_version)
 
-    def records(self) -> list[DataPackageRecord]:
-        return self._store.list_data_package_records()
+    def records(self, task_id: str | None = None) -> list[DataPackageRecord]:
+        """The records of the Task with id `task_id`, or of every Task if None."""
+        return self._store.list_data_package_records(task_id)

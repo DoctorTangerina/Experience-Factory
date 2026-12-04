@@ -21,7 +21,6 @@ if TYPE_CHECKING:
         Goal,
         GoalStatement,
         GqmElement,
-        Judge,
         Metric,
         MetricDefinition,
         Question,
@@ -31,11 +30,11 @@ if TYPE_CHECKING:
     from experience_factory.lessons import LessonLearnedProposal
     from experience_factory.outcomes import (
         DownstreamSignal,
-        ExperienceFactoryStep,
         GoalAssessment,
         Outcome,
     )
     from experience_factory.packages import Package, PackageState, StateChange
+    from experience_factory.step_models import ExperienceFactoryStep, StepModel
     from experience_factory.tasks import Task
     from experience_factory.trace_retention import TaskEnd
     from experience_factory.traces import RetainedSpans, TraceEvent, TraceSegment
@@ -154,8 +153,9 @@ class DataPackageStore(Protocol):
         """Whether the Task has a value recorded for this Metric version."""
         ...
 
-    def list_data_package_records(self) -> list[DataPackageRecord]:
-        """Every recorded Metric value with its context, in the order recorded."""
+    def list_data_package_records(self, task_id: str | None) -> list[DataPackageRecord]:
+        """The recorded Metric values of the Task with id `task_id`, or of every Task if None, with
+        their context, in the order recorded."""
         ...
 
 
@@ -190,11 +190,11 @@ class TaskStore(Protocol):
 
 
 class StepModelStore(Protocol):
-    def put_step_model(self, step: ExperienceFactoryStep, model: Judge) -> None:
+    def put_step_model(self, step: ExperienceFactoryStep, model: StepModel) -> None:
         """Store `model` as the Organization's model for `step`, replacing any earlier one."""
         ...
 
-    def step_model(self, step: ExperienceFactoryStep) -> Judge | None:
+    def step_model(self, step: ExperienceFactoryStep) -> StepModel | None:
         """The Organization's model for `step`, or None if none was set."""
         ...
 
@@ -228,7 +228,7 @@ class GqmProposalStore(Protocol):
         ...
 
 
-class AnalysisStore(StepModelStore, OutcomeStore, LessonProposalStore, GqmProposalStore, Protocol):
+class AnalysisStore(OutcomeStore, LessonProposalStore, GqmProposalStore, Protocol):
     def add_analysis_findings(
         self,
         task_id: str,
@@ -376,6 +376,7 @@ class Store(
     GqmStore,
     DataPackageStore,
     TaskStore,
+    StepModelStore,
     AnalysisStore,
     HarnessAdapterStore,
     TraceStore,

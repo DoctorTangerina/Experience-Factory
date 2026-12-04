@@ -42,7 +42,6 @@ from experience_factory.outcomes import (
     AssessmentSource,
     DownstreamSignal,
     DownstreamSignalKind,
-    ExperienceFactoryStep,
     GoalAssessment,
     Outcome,
     OutcomeRating,
@@ -55,6 +54,7 @@ from experience_factory.packages import (
     Provenance,
     StateChange,
 )
+from experience_factory.step_models import ExperienceFactoryStep, StepModel
 from experience_factory.tasks import Task
 from experience_factory.trace_retention import TaskEnd
 from experience_factory.traces import (
@@ -824,11 +824,13 @@ class SqliteStore:
             metric_version,
         )
 
-    def list_data_package_records(self) -> list[DataPackageRecord]:
+    def list_data_package_records(self, task_id: str | None) -> list[DataPackageRecord]:
         rows = self._conn.execute(
             "SELECT v.task_id, v.metric_id, v.metric_version, v.value, v.judged_by_model,"
             " t.schema_version, t.characterization_json, t.holdout"
-            " FROM metric_values v JOIN task_starts t ON t.task_id = v.task_id ORDER BY v.seq"
+            " FROM metric_values v JOIN task_starts t ON t.task_id = v.task_id"
+            " WHERE ? IS NULL OR v.task_id = ? ORDER BY v.seq",
+            (task_id, task_id),
         ).fetchall()
         return [
             DataPackageRecord(
@@ -836,10 +838,7 @@ class SqliteStore:
                 metric=self._metric(row["metric_id"], row["metric_version"]),
                 value=row["value"],
                 judged_by_model=row["judged_by_model"],
-                characterization=Characterization(
-                    schema_version=row["schema_version"],
-                    attributes=_attributes_from_json(row["characterization_json"]),
-                ),
+                characterization=_characterization_from(row),
                 goals=self._goals_of_task(row["task_id"]),
                 holdout=bool(row["holdout"]),
             )
@@ -987,7 +986,7 @@ class SqliteStore:
 
     # Experience Factory step models
 
-    def put_step_model(self, step: ExperienceFactoryStep, model: Judge) -> None:
+    def put_step_model(self, step: ExperienceFactoryStep, model: StepModel) -> None:
         with self._conn:
             self._conn.execute(
                 "INSERT INTO step_models (step, provider, model, effort) VALUES (?, ?, ?, ?)"
@@ -996,13 +995,13 @@ class SqliteStore:
                 (step.value, model.provider, model.model, model.effort),
             )
 
-    def step_model(self, step: ExperienceFactoryStep) -> Judge | None:
+    def step_model(self, step: ExperienceFactoryStep) -> StepModel | None:
         row = self._conn.execute(
             "SELECT provider, model, effort FROM step_models WHERE step = ?", (step.value,)
         ).fetchone()
         if row is None:
             return None
-        return Judge(provider=row["provider"], model=row["model"], effort=row["effort"])
+        return StepModel(provider=row["provider"], model=row["model"], effort=row["effort"])
 
     # Downstream signals and Outcomes
 
@@ -1163,10 +1162,7 @@ class SqliteStore:
                     )
                 ),
                 evidence=tuple(json.loads(row["evidence"])),
-                characterization=Characterization(
-                    schema_version=row["schema_version"],
-                    attributes=_attributes_from_json(row["characterization_json"]),
-                ),
+                characterization=_characterization_from(row),
                 model=row["model"],
                 proposed_at=datetime.fromisoformat(row["proposed_at"]),
             )
@@ -1180,10 +1176,7 @@ class SqliteStore:
         ).fetchone()
         if row is None:
             return None
-        return Characterization(
-            schema_version=row["schema_version"],
-            attributes=_attributes_from_json(row["characterization_json"]),
-        )
+        return _characterization_from(row)
 
     def _insert_outcome_revision(
         self,
@@ -1583,6 +1576,13 @@ def _attributes_from_json(text: str) -> dict[str, AttributeValue]:
     return {
         name: value if isinstance(value, str) else frozenset(value) for name, value in raw.items()
     }
+
+
+def _characterization_from(row: sqlite3.Row) -> Characterization:
+    return Characterization(
+        schema_version=row["schema_version"],
+        attributes=_attributes_from_json(row["characterization_json"]),
+    )
 
 
 def _goal_from(row: sqlite3.Row, questions: tuple[Question, ...] = ()) -> Goal:
