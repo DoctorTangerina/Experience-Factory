@@ -441,7 +441,8 @@ class ExperienceBase:
         The Trace records a command run as a tool call whose arguments hold the `command` and whose
         result holds its `exit_code`. Each cited command is compared with its last run: a PASS or
         FAIL claim is contradicted by its command exiting, respectively, with a code other than or
-        equal to the evidence item's expected exit code.
+        equal to the evidence item's expected exit code. A claim citing an evidence item the
+        Evidence Pack does not have is a mismatch whatever its status.
         """
         return self._analyst.claim_trace_mismatches(task_id)
 

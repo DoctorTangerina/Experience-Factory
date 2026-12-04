@@ -13,14 +13,21 @@ import pytest
 from experience_factory import (
     AnalysisFailedError,
     AssessmentSource,
+    Claim,
+    ClaimStatus,
     DownstreamSignalKind,
+    EvidencePack,
     ExperienceFactoryStep,
     Goal,
     JsonValue,
     Judge,
+    Manifest,
     ModelUsage,
     OutcomeRating,
+    PlanLedger,
     Prompt,
+    Rationale,
+    RisksAndAssumptions,
     Task,
     TaskNeverEndedError,
     ToolCall,
@@ -50,6 +57,26 @@ def _segment() -> TraceSegment:
         ),
         end_state="completed",
     )
+
+
+def _pack() -> EvidencePack:
+    return EvidencePack(
+        claims=(Claim(id="CLM-001", requirement="The flaky test passes", status=ClaimStatus.PASS),),
+        plan=PlanLedger(conceptual_plan="Fix the race", executed_approach="Fixed the race"),
+        rationale=Rationale(approach_taken="Fix the race"),
+        exploration_archive=(),
+        risks=RisksAndAssumptions(),
+        manifest=Manifest(overall_status=ClaimStatus.PASS, producer="claude-code"),
+    )
+
+
+def _citing(*evidence: str) -> dict[str, JsonValue]:
+    """An Outcome assessment resting on `evidence`."""
+    return {
+        "reasoning": "The flaky test passes.",
+        "rating": "positive",
+        "evidence": list[JsonValue](evidence),
+    }
 
 
 def _ended_task(
@@ -111,6 +138,78 @@ def test_a_goals_assessment_rates_the_task_and_names_the_model_that_produced_it(
     assert assessment.rating is OutcomeRating.MIXED
     assert assessment.model == "fake-outcome-1-20261101"
     assert assessment.source is AssessmentSource.INFERRED
+
+
+def test_an_assessment_cites_the_revert_it_rests_on(
+    experience_base: ArrangeableExperienceBase,
+    adapter: FakeHarnessAdapter,
+    fake_model: FakeFoundationModel,
+) -> None:
+    goal = define_project_goal(experience_base)
+    experience_base.set_step_model(ExperienceFactoryStep.OUTCOME_ASSESSMENT, OUTCOME_MODEL)
+    task = _ended_task(experience_base, adapter, [goal])
+    other = _ended_task(experience_base, adapter, [goal])
+    for reverted, commit in ((task, "abc123"), (other, "bcd234"), (task, "cde345")):
+        experience_base.report_downstream_signal(
+            reverted.id, DownstreamSignalKind.REVERT, reference=commit
+        )
+    fake_model.outcome_answer = _citing(
+        f"{task.id}#signal-2", f"{task.id}#signal-3", f"{other.id}#signal-1"
+    )
+
+    experience_base.run_analyst(task.id)
+
+    outcome = experience_base.outcome(task.id)
+    assert outcome is not None
+    (assessment,) = outcome.assessments
+    assert assessment.evidence == (f"{task.id}#signal-2",)
+    assert outcome.downstream_signals[1].reference == "cde345"
+
+
+def test_a_citation_naming_nothing_in_the_tasks_trace_evidence_pack_or_signals_is_dropped(
+    experience_base: ArrangeableExperienceBase,
+    adapter: FakeHarnessAdapter,
+    fake_model: FakeFoundationModel,
+) -> None:
+    goal = define_project_goal(experience_base)
+    experience_base.set_step_model(ExperienceFactoryStep.OUTCOME_ASSESSMENT, OUTCOME_MODEL)
+    task = _ended_task(experience_base, adapter, [goal])
+    other = _ended_task(experience_base, adapter, [goal])
+    adapter.submit(task, _pack())
+    fake_model.outcome_answer = _citing(
+        f"{task.id}#span-2",
+        f"{task.id}#span-9",
+        f"{other.id}#span-1",
+        f"{task.id}#claim-CLM-001",
+        f"{task.id}#claim-CLM-404",
+        f"{task.id}#signal-1",
+        "span 2",
+        f"{task.id}#span-2",
+    )
+
+    experience_base.run_analyst(task.id)
+
+    outcome = experience_base.outcome(task.id)
+    assert outcome is not None
+    (assessment,) = outcome.assessments
+    assert assessment.evidence == (f"{task.id}#span-2", f"{task.id}#claim-CLM-001")
+
+
+def test_an_assessment_left_with_no_citation_is_still_recorded(
+    experience_base: ArrangeableExperienceBase,
+    adapter: FakeHarnessAdapter,
+    fake_model: FakeFoundationModel,
+) -> None:
+    goal = define_project_goal(experience_base)
+    experience_base.set_step_model(ExperienceFactoryStep.OUTCOME_ASSESSMENT, OUTCOME_MODEL)
+    task = _ended_task(experience_base, adapter, [goal])
+    fake_model.outcome_answer = _citing(f"{task.id}#span-9")
+
+    experience_base.run_analyst(task.id)
+
+    outcome = experience_base.outcome(task.id)
+    assert outcome is not None
+    assert [(a.goal_id, a.evidence) for a in outcome.assessments] == [(goal.id, ())]
 
 
 def test_no_outcome_is_assessed_while_the_outcome_step_has_no_model(
@@ -267,6 +366,43 @@ def test_an_outcome_is_revised_from_what_trace_retention_kept(
     assert outcome is not None
     assert outcome.revision == 2
     assert [assessment.rating for assessment in outcome.assessments] == [OutcomeRating.NEGATIVE]
+
+
+def test_trace_retention_drops_a_span_that_only_an_outcome_assessment_cites(
+    db_path: Path, fake_model: FakeFoundationModel
+) -> None:
+    clock = FakeClock()
+    with open_arrangeable_experience_base(
+        db_path, clock=clock, foundation_models=[fake_model]
+    ) as experience_base:
+        adapter = FakeHarnessAdapter(experience_base)
+        goal = define_project_goal(experience_base)
+        experience_base.set_trace_retention_window(PROJECT, timedelta(days=30))
+        experience_base.set_step_model(ExperienceFactoryStep.OUTCOME_ASSESSMENT, OUTCOME_MODEL)
+        task = _ended_task(experience_base, adapter, [goal])
+        span = f"{task.id}#span-2"
+        fake_model.outcome_answer = _citing(span)
+        experience_base.run_analyst(task.id)
+        clock.advance(timedelta(days=31))
+
+        experience_base.apply_trace_retention()
+
+        assert span not in [kept.reference for kept in experience_base.trace(task.id).spans]
+        outcome = experience_base.outcome(task.id)
+        assert outcome is not None
+        assert [assessment.evidence for assessment in outcome.assessments] == [(span,)]
+
+        # A revision is screened against what retention kept, and the earlier one is not rewritten.
+        experience_base.report_downstream_signal(
+            task.id, DownstreamSignalKind.REVERT, reference="abc123"
+        )
+        fake_model.outcome_answer = _citing(span, f"{task.id}#signal-1")
+        experience_base.run_analyst()
+
+        assert [
+            revision.assessments[0].evidence
+            for revision in experience_base.outcome_revisions(task.id)
+        ] == [(span,), (f"{task.id}#signal-1",)]
 
 
 def test_each_analysis_of_a_reopened_task_revises_its_outcome(

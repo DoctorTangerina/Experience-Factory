@@ -62,6 +62,12 @@ class DownstreamSignalKind(StrEnum):
     """The Task's change was reverted."""
 
 
+def signal_reference(task_id: str, number: int) -> str:
+    """The reference an Outcome assessment cites a downstream signal of the Task by. A Task's
+    signals are numbered from 1 in the order they were reported."""
+    return f"{task_id}#signal-{number}"
+
+
 @dataclass(frozen=True)
 class DownstreamSignal:
     """A signal about a Task that arrived after it ended: its kind, a reference to what it is
@@ -76,8 +82,10 @@ class DownstreamSignal:
 class GoalAssessment:
     """How well a Task went for the Goal `goal_id`, at the version the Task selected.
 
-    `evidence` names the Trace spans, Evidence Pack claims and downstream signals the assessment
-    rests on, as its model cited them. `model` is the model that actually produced it.
+    `evidence` cites the Trace spans (`<task id>#span-<n>`), Evidence Pack claims
+    (`<task id>#claim-<claim id>`) and downstream signals (`<task id>#signal-<n>`) of the Task it
+    rests on, possibly none. Trace retention does not keep the spans it cites. `model` is the model
+    that actually produced it.
     """
 
     goal_id: str

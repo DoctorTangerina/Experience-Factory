@@ -5,9 +5,9 @@ given instructions, input and an output schema, it returns an object validated a
 plus the model that actually produced it and the tokens it used. There is one adapter per provider
 (`anthropic_adapter` is the first); tests put a deterministic fake here instead.
 
-Provider-specific features, such as batch execution or refusal fallbacks, are optional capabilities
-an adapter declares. A refusal fallback means a value can come from a model other than the one
-requested, so callers compare the model used with the one they asked for (`is_same_model`).
+Provider-specific features, such as refusal fallbacks, are optional capabilities an adapter
+declares. A refusal fallback means a value can come from a model other than the one requested, so
+callers compare the model used with the one they asked for (`is_same_model`).
 """
 
 from __future__ import annotations
@@ -44,9 +44,6 @@ class IncompleteModelOutputError(FoundationModelError):
 
 class FoundationModelCapability(StrEnum):
     """Optional, provider-specific features a foundation-model adapter may support."""
-
-    BATCH = "batch"
-    """Runs many calls asynchronously, for re-analysis and backfills."""
 
     REFUSAL_FALLBACK = "refusal_fallback"
     """Answers a declined request with another model, which the response then names."""
