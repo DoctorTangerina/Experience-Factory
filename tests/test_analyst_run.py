@@ -391,7 +391,12 @@ def test_a_task_ended_again_is_queued_again_and_keeps_the_values_already_recorde
     assert experience_base.queued_for_analysis() == []
 
 
-def test_a_trace_reduced_by_retention_is_not_measured(db_path: Path) -> None:
+# BS-001: No Metric value is extracted from a Trace that retention has reduced
+
+
+def test_no_metric_value_is_extracted_from_a_trace_that_retention_has_reduced(
+    db_path: Path,
+) -> None:
     clock = FakeClock()
     with open_arrangeable_experience_base(db_path, clock=clock) as experience_base:
         adapter = FakeHarnessAdapter(experience_base)

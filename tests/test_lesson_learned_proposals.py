@@ -221,7 +221,7 @@ def test_a_candidate_lesson_resting_on_no_evidence_is_not_proposed(
     assert experience_base.proposed_lessons_learned(task.id) == []
 
 
-def test_no_lesson_is_proposed_while_the_proposal_step_has_no_model(
+def test_no_lesson_is_proposed_while_the_proposal_step_has_no_step_model(
     experience_base: ArrangeableExperienceBase,
     adapter: FakeHarnessAdapter,
     fake_model: FakeFoundationModel,
@@ -339,3 +339,22 @@ def test_trace_retention_keeps_the_spans_a_proposed_lesson_cites(
         trace = experience_base.trace(task.id)
     assert trace.is_reduced
     assert [span.reference for span in trace.spans] == [f"{task.id}#span-2"]
+
+
+# Proposals wait for the Packager, the only writer of the Experience Base (ADR-0001)
+
+
+def test_a_proposed_lesson_is_not_written_to_the_experience_base(
+    experience_base: ArrangeableExperienceBase,
+    adapter: FakeHarnessAdapter,
+    fake_model: FakeFoundationModel,
+) -> None:
+    goal = define_project_goal(experience_base)
+    experience_base.set_step_model(ExperienceFactoryStep.LESSON_PROPOSAL, LESSON_MODEL)
+    task = _ended_task(experience_base, adapter, [goal])
+    fake_model.lesson_answer = {"lessons": [_lesson([goal.id], [f"{task.id}#span-2"])]}
+
+    experience_base.run_analyst(task.id)
+
+    assert len(experience_base.proposed_lessons_learned(task.id)) == 1
+    assert experience_base.packages() == []

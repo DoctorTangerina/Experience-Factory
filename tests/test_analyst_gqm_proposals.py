@@ -6,6 +6,9 @@ Driven through the core public API, the way a Harness Adapter, the detached work
 scheduled timer would, with the deterministic fake foundation model at the boundary.
 """
 
+from datetime import timedelta
+from pathlib import Path
+
 import pytest
 
 from experience_factory import (
@@ -37,9 +40,11 @@ from tests.support import (
     FAKE_PROVIDER,
     PROJECT,
     ArrangeableExperienceBase,
+    FakeClock,
     FakeFoundationModel,
     FakeHarnessAdapter,
     define_project_goal,
+    open_arrangeable_experience_base,
 )
 
 GQM_MODEL = StepModel(provider=FAKE_PROVIDER, model="fake-gqm-1", effort="medium")
@@ -348,7 +353,7 @@ def test_a_citation_naming_nothing_in_the_tasks_trace_or_evidence_pack_is_droppe
     assert proposal.evidence == (f"{task.id}#claim-CLM-001", f"{task.id}#span-2")
 
 
-def test_a_proposed_judged_metric_is_judged_by_the_gqm_proposal_steps_model(
+def test_a_proposed_judged_metric_is_judged_by_the_gqm_proposal_steps_step_model(
     experience_base: ArrangeableExperienceBase,
     adapter: FakeHarnessAdapter,
     fake_model: FakeFoundationModel,
@@ -536,7 +541,7 @@ def test_a_question_repeating_a_text_proposed_earlier_in_the_same_analysis_is_no
     assert [p.question.text for p in proposals if p.question] == ["Why do tests fail?"]
 
 
-def test_nothing_is_proposed_to_the_gqm_plan_while_the_gqm_proposal_step_has_no_model(
+def test_nothing_is_proposed_to_the_gqm_plan_while_the_gqm_proposal_step_has_no_step_model(
     experience_base: ArrangeableExperienceBase,
     adapter: FakeHarnessAdapter,
     fake_model: FakeFoundationModel,
@@ -611,3 +616,27 @@ def test_each_analysis_makes_its_own_gqm_proposals_and_keeps_the_earlier_ones(
         "full suite reruns before isolating a failure",
         "reverted fixes",
     ]
+
+
+def test_trace_retention_drops_a_span_that_only_a_gqm_proposal_cites(
+    db_path: Path, fake_model: FakeFoundationModel
+) -> None:
+    clock = FakeClock()
+    with open_arrangeable_experience_base(
+        db_path, clock=clock, foundation_models=[fake_model]
+    ) as experience_base:
+        adapter = FakeHarnessAdapter(experience_base)
+        goal, question = _goal_with_question(experience_base)
+        experience_base.set_trace_retention_window(PROJECT, timedelta(days=30))
+        experience_base.set_step_model(ExperienceFactoryStep.GQM_PROPOSAL, GQM_MODEL)
+        task = _ended_task(experience_base, adapter, [goal])
+        span = f"{task.id}#span-2"
+        fake_model.gqm_answer = _answer(metrics=[_metric_proposal(question.id, [span])])
+        experience_base.run_analyst(task.id)
+        clock.advance(timedelta(days=31))
+
+        experience_base.apply_trace_retention()
+
+        assert span not in [kept.reference for kept in experience_base.trace(task.id).spans]
+        (proposal,) = experience_base.gqm_proposals(task.id)
+        assert proposal.evidence == (span,)

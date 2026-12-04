@@ -1,7 +1,7 @@
 """BS-001 (Judged Metrics): the Analyst assesses each Judged Metric of a Task's selected Goals with
 the judge its definition names, through the foundation-model boundary (ADR-0005), and records the
 value marked as Judged with the model that actually produced it, flagged if that is not the judge's
-model. Token usage and cost are recorded per Analyst run.
+model. Token usage and cost are recorded per Analyst run (BS-007).
 
 Driven through the core public API, with the deterministic fake foundation model at the boundary.
 """
@@ -227,10 +227,10 @@ def test_a_judge_from_a_provider_with_no_adapter_fails_the_analysis(
     assert experience_base.queued_for_analysis() == [task.id]
 
 
-# Token usage and cost per Analyst run
+# BS-007: An Analyst run records its token usage and cost per model
 
 
-def test_an_analyst_run_records_its_token_usage_and_cost(
+def test_an_analyst_run_records_its_token_usage_and_cost_per_model(
     experience_base: ArrangeableExperienceBase,
     adapter: FakeHarnessAdapter,
     fake_model: FakeFoundationModel,

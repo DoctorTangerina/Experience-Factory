@@ -5,6 +5,7 @@ Driven through the core public API, the way a Harness Adapter, the detached work
 scheduled timer would, with the deterministic fake foundation model at the boundary.
 """
 
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 
@@ -21,6 +22,8 @@ from experience_factory import (
     Goal,
     JsonValue,
     Manifest,
+    ModelRequest,
+    ModelResponse,
     ModelUsage,
     OutcomeRating,
     PlanLedger,
@@ -212,7 +215,7 @@ def test_an_assessment_left_with_no_citation_is_still_recorded(
     assert [(a.goal_id, a.evidence) for a in outcome.assessments] == [(goal.id, ())]
 
 
-def test_no_outcome_is_assessed_while_the_outcome_step_has_no_model(
+def test_no_outcome_is_assessed_while_the_outcome_step_has_no_step_model(
     experience_base: ArrangeableExperienceBase, adapter: FakeHarnessAdapter
 ) -> None:
     goal = define_project_goal(experience_base)
@@ -422,22 +425,38 @@ def test_each_analysis_of_a_reopened_task_revises_its_outcome(
     assert outcome.downstream_signals == ()
 
 
-def test_a_failed_analysis_records_no_outcome_revision(
-    experience_base: ArrangeableExperienceBase,
-    adapter: FakeHarnessAdapter,
-    fake_model: FakeFoundationModel,
-) -> None:
-    reruns = define_project_goal(experience_base, issue="flaky test reruns")
-    tool_calls = define_project_goal(experience_base, issue="wasted tool calls")
-    experience_base.set_step_model(ExperienceFactoryStep.OUTCOME_ASSESSMENT, OUTCOME_MODEL)
-    fake_model.outcome_answer = {"reasoning": "Unsure.", "rating": "fine", "evidence": []}
-    task = _ended_task(experience_base, adapter, [reruns, tool_calls])
+class FailsAfterOneAssessment(FakeFoundationModel):
+    """Assesses the first Goal it is asked about, and gives any later one an invalid rating."""
 
-    with pytest.raises(AnalysisFailedError):
-        experience_base.run_analyst(task.id)
+    def __init__(self) -> None:
+        super().__init__()
+        self.assessed = 0
 
-    assert experience_base.outcome(task.id) is None
-    assert experience_base.queued_for_analysis() == [task.id]
+    def complete(self, request: ModelRequest) -> ModelResponse:
+        response = super().complete(request)
+        if "rating" not in response.output:
+            return response
+        self.assessed += 1
+        if self.assessed == 1:
+            return response
+        return replace(response, output={**response.output, "rating": "fine"})
+
+
+def test_a_failed_analysis_records_no_outcome_revision(db_path: Path) -> None:
+    model = FailsAfterOneAssessment()
+    with open_arrangeable_experience_base(db_path, foundation_models=[model]) as experience_base:
+        adapter = FakeHarnessAdapter(experience_base)
+        reruns = define_project_goal(experience_base, issue="flaky test reruns")
+        tool_calls = define_project_goal(experience_base, issue="wasted tool calls")
+        experience_base.set_step_model(ExperienceFactoryStep.OUTCOME_ASSESSMENT, OUTCOME_MODEL)
+        task = _ended_task(experience_base, adapter, [reruns, tool_calls])
+
+        with pytest.raises(AnalysisFailedError):
+            experience_base.run_analyst(task.id)
+
+        assert model.assessed == 2
+        assert experience_base.outcome(task.id) is None
+        assert experience_base.queued_for_analysis() == [task.id]
 
 
 def test_the_outcome_steps_tokens_count_towards_the_analyst_run(

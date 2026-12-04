@@ -46,7 +46,7 @@ The Analyst's side of a missing Evidence Pack is settled (#78, spec #3 BS-002): 
 ## Claim/Trace cross-check edge cases
 
 Carried over from #19 (BS-002 Unresolved behavior). ADR-0010 settles how claims are checked against the last run of their cited command. Still undecided:
-- Comparing a claim's cited outputs with what the Trace recorded. The spec's Implementation Decision names outputs alongside commands and exit codes, but no rule was agreed.
+- Comparing a claim's cited outputs with what the Trace recorded. No rule was agreed, so spec #3 defers it.
 - A NOT_RUN claim whose cited command ran after the change it is meant to verify. A harness-neutral Trace cannot tell when a change happened, so NOT_RUN is taken at its word. Revisit if the Trace schema ever marks changes.
 
 **Blocks:** output comparison in the cross-check; checking NOT_RUN claims.
