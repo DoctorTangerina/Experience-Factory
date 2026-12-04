@@ -392,6 +392,7 @@ TASK_OPERATIONS: dict[str, Callable[[ExperienceBase], object]] = {
     "outcome_revisions": lambda eb: eb.outcome_revisions(UNKNOWN),
     "proposed_lessons_learned": lambda eb: eb.proposed_lessons_learned(UNKNOWN),
     "gqm_proposals": lambda eb: eb.gqm_proposals(UNKNOWN),
+    "admit_predecessor_lessons": lambda eb: eb.admit_predecessor_lessons(UNKNOWN),
     "claim_trace_mismatches": lambda eb: eb.claim_trace_mismatches(UNKNOWN),
 }
 

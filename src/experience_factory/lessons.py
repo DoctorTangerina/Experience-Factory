@@ -42,12 +42,14 @@ Data Packages and Data Packages come from extraction, so no LLM writes either (A
 class LessonLearnedProposal:
     """A lesson the Analyst proposed from one analysis of the Task `task_id`.
 
+    `id` identifies the proposal, so that the Packager admits or declines it once.
     `goals` are the selected Goals in force it serves, at the versions the Task selected, without
     their Questions. `evidence` cites the Trace spans (`<task id>#span-<n>`) and Evidence Pack
     claims (`<task id>#claim-<claim id>`) it rests on. `characterization` is the Task's, and
     `model` the one that actually proposed it.
     """
 
+    id: str
     task_id: str
     statement: str
     package_type: PackageType

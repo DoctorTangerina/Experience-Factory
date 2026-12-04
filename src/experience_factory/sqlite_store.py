@@ -356,6 +356,13 @@ CREATE TABLE IF NOT EXISTS lesson_proposal_goals (
     FOREIGN KEY (goal_id, goal_version) REFERENCES goals (id, version)
 );
 
+-- What the Packager did with each Lesson Learned proposal: the Package it was admitted as, or
+-- NULL if it was declined. A proposal with no row awaits admission.
+CREATE TABLE IF NOT EXISTS lesson_admissions (
+    proposal_id TEXT NOT NULL PRIMARY KEY REFERENCES lesson_proposals (id),
+    package_id  TEXT REFERENCES packages (id) DEFERRABLE INITIALLY DEFERRED
+);
+
 -- The Questions and Metrics the Analyst proposed to the GQM plan, in the order proposed (ADR-0013).
 -- A proposal is a new Question (question_id) with its Metrics, or one Metric for a Question in
 -- force (question_id NULL); its elements are in questions and metrics at version 1, where their
@@ -1136,12 +1143,11 @@ class SqliteStore:
         ]
 
     def _insert_lesson_proposal(self, lesson: LessonLearnedProposal) -> None:
-        proposal_id = str(uuid.uuid4())
         self._conn.execute(
             "INSERT INTO lesson_proposals (id, task_id, statement, package_type, evidence, model,"
             " proposed_at, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (
-                proposal_id,
+                lesson.id,
                 lesson.task_id,
                 lesson.statement,
                 lesson.package_type.value,
@@ -1155,21 +1161,47 @@ class SqliteStore:
             "INSERT INTO lesson_proposal_goals (proposal_id, position, goal_id, goal_version)"
             " VALUES (?, ?, ?, ?)",
             [
-                (proposal_id, position, goal.id, goal.version)
+                (lesson.id, position, goal.id, goal.version)
                 for position, goal in enumerate(lesson.goals)
             ],
         )
 
-    def lesson_learned_proposals(self, task_id: str | None) -> list[LessonLearnedProposal]:
+    def lesson_learned_proposals(self, task_id: str) -> list[LessonLearnedProposal]:
+        return self._lesson_proposals("p.task_id = ?", task_id)
+
+    def lesson_proposals_awaiting_admission(self) -> list[LessonLearnedProposal]:
+        return self._lesson_proposals("p.id NOT IN (SELECT proposal_id FROM lesson_admissions)")
+
+    def admit_lesson_proposal(self, proposal_id: str, lesson: Package) -> None:
+        with self._conn:
+            if self._settle_lesson_proposal(proposal_id, lesson.id):
+                self._insert_package(lesson)
+
+    def decline_lesson_proposal(self, proposal_id: str) -> None:
+        with self._conn:
+            self._settle_lesson_proposal(proposal_id, None)
+
+    def _settle_lesson_proposal(self, proposal_id: str, package_id: str | None) -> bool:
+        """Record what the proposal was admitted as (None if declined), and say whether it still
+        awaited admission. Call inside a transaction."""
+        settled = self._conn.execute(
+            "INSERT INTO lesson_admissions (proposal_id, package_id) VALUES (?, ?)"
+            " ON CONFLICT (proposal_id) DO NOTHING",
+            (proposal_id, package_id),
+        ).rowcount
+        return settled > 0
+
+    def _lesson_proposals(self, where: str, *params: object) -> list[LessonLearnedProposal]:
         rows = self._conn.execute(
             "SELECT p.id, p.task_id, p.statement, p.package_type, p.evidence, p.model,"
             " p.proposed_at, t.schema_version, t.characterization_json"
             " FROM lesson_proposals p JOIN task_starts t ON t.task_id = p.task_id"
-            " WHERE ? IS NULL OR p.task_id = ? ORDER BY p.seq",
-            (task_id, task_id),
+            f" WHERE {where} ORDER BY p.seq",
+            params,
         ).fetchall()
         return [
             LessonLearnedProposal(
+                id=row["id"],
                 task_id=row["task_id"],
                 statement=row["statement"],
                 package_type=PackageType(row["package_type"]),
@@ -1486,55 +1518,58 @@ class SqliteStore:
 
     def add_package(self, package: Package) -> None:
         with self._conn:
+            self._insert_package(package)
+
+    def _insert_package(self, package: Package) -> None:
+        """Store `package`. Call inside a transaction."""
+        self._conn.execute(
+            "INSERT INTO packages (id, type, title, summary, content, scope_project,"
+            " scope_json, evidence_json, origin_project, origin_tasks_json, superseded_by, seq)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                package.id,
+                package.type.value,
+                package.title,
+                package.summary,
+                package.content,
+                package.scope.project,
+                json.dumps(
+                    {name: sorted(values) for name, values in package.scope.attributes.items()}
+                ),
+                json.dumps(list(package.evidence)),
+                package.provenance.project,
+                json.dumps(list(package.provenance.task_ids)),
+                package.superseded_by,
+                self._next_seq("packages"),
+            ),
+        )
+        self._conn.executemany(
+            "INSERT INTO package_goals (package_id, goal_id, position) VALUES (?, ?, ?)",
+            [(package.id, goal_id, i) for i, goal_id in enumerate(package.goal_ids)],
+        )
+        self._conn.executemany(
+            "INSERT INTO package_history (package_id, position, state, reason) VALUES (?, ?, ?, ?)",
+            [
+                (package.id, i, change.state.value, change.reason)
+                for i, change in enumerate(package.history)
+            ],
+        )
+        if (baseline := package.baseline) is not None:
             self._conn.execute(
-                "INSERT INTO packages (id, type, title, summary, content, scope_project,"
-                " scope_json, evidence_json, origin_project, origin_tasks_json, superseded_by, seq)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO package_baselines (package_id, metric_id, metric_version,"
+                " sample_size, median, lower_quartile, upper_quartile, mean)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     package.id,
-                    package.type.value,
-                    package.title,
-                    package.summary,
-                    package.content,
-                    package.scope.project,
-                    json.dumps(
-                        {name: sorted(values) for name, values in package.scope.attributes.items()}
-                    ),
-                    json.dumps(list(package.evidence)),
-                    package.provenance.project,
-                    json.dumps(list(package.provenance.task_ids)),
-                    package.superseded_by,
-                    self._next_seq("packages"),
+                    baseline.metric.id,
+                    baseline.metric.version,
+                    baseline.sample_size,
+                    baseline.median,
+                    baseline.lower_quartile,
+                    baseline.upper_quartile,
+                    baseline.mean,
                 ),
             )
-            self._conn.executemany(
-                "INSERT INTO package_goals (package_id, goal_id, position) VALUES (?, ?, ?)",
-                [(package.id, goal_id, i) for i, goal_id in enumerate(package.goal_ids)],
-            )
-            self._conn.executemany(
-                "INSERT INTO package_history (package_id, position, state, reason)"
-                " VALUES (?, ?, ?, ?)",
-                [
-                    (package.id, i, change.state.value, change.reason)
-                    for i, change in enumerate(package.history)
-                ],
-            )
-            if (baseline := package.baseline) is not None:
-                self._conn.execute(
-                    "INSERT INTO package_baselines (package_id, metric_id, metric_version,"
-                    " sample_size, median, lower_quartile, upper_quartile, mean)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    (
-                        package.id,
-                        baseline.metric.id,
-                        baseline.metric.version,
-                        baseline.sample_size,
-                        baseline.median,
-                        baseline.lower_quartile,
-                        baseline.upper_quartile,
-                        baseline.mean,
-                    ),
-                )
 
     def add_package_state(
         self, package_id: str, change: StateChange, superseded_by: str | None

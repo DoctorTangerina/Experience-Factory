@@ -83,8 +83,7 @@ class TraceRetention:
 
     def _live_citations(self) -> defaultdict[str, set[int]]:
         """The span numbers cited by live Lessons Learned and Packages and by Lesson Learned
-        proposals awaiting admission, by Task id. The Packager does not admit proposals yet, so
-        every proposal is awaiting admission."""
+        proposals awaiting admission, by Task id."""
         citations = [
             reference
             for package in self._packages.list_packages(None)
@@ -93,7 +92,7 @@ class TraceRetention:
         ]
         citations += [
             reference
-            for proposal in self._proposals.lesson_learned_proposals(None)
+            for proposal in self._proposals.lesson_proposals_awaiting_admission()
             for reference in proposal.evidence
         ]
         cited: defaultdict[str, set[int]] = defaultdict(set)

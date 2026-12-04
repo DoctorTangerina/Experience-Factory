@@ -21,6 +21,6 @@ We enforce the rule in code rather than trust the prompt, because "no Goal, no L
 ## Consequences
 
 - Each analysis costs one more model call when the step has a model. Its tokens count towards the Analyst run.
-- The Packager is not built to admit proposals yet, so every proposal is awaiting admission, and retention keeps every span a proposal cites. Admission (the Packager spec) has to say when a proposal stops counting: once it is admitted, the Lesson Learned's own citations take over.
+- A proposal awaits admission until the Packager admits or declines it. Once it is admitted, the Lesson Learned's own citations keep its spans. The Packager declines a proposal whose Goals are all out of force by then, since "no Goal, no Lesson" holds at admission too, and retention stops keeping the spans it cites (#23).
 - A Task with no recorded start, or whose selected Goals are all out of force, gets no proposals.
-- Re-analyses can propose the same lesson again. The Packager has to treat that as one lesson, not as a recurrence across Tasks.
+- Re-analyses can propose the same lesson again. The Packager admits each proposal as its own Lesson Learned (#23), and has to count them as one Task, not as a recurrence across Tasks.

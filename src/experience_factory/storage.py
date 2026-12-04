@@ -215,9 +215,24 @@ class OutcomeStore(Protocol):
 
 
 class LessonProposalStore(Protocol):
-    def lesson_learned_proposals(self, task_id: str | None) -> list[LessonLearnedProposal]:
-        """The stored Lesson Learned proposals of the Task with id `task_id`, or of every Task if
-        None, in the order stored."""
+    def lesson_learned_proposals(self, task_id: str) -> list[LessonLearnedProposal]:
+        """The stored Lesson Learned proposals of the Task with id `task_id`, in the order
+        stored."""
+        ...
+
+    def lesson_proposals_awaiting_admission(self) -> list[LessonLearnedProposal]:
+        """The stored Lesson Learned proposals of every Task that were neither admitted nor
+        declined, in the order stored."""
+        ...
+
+    def admit_lesson_proposal(self, proposal_id: str, lesson: Package) -> None:
+        """Store `lesson` as the Package the proposal was admitted as, atomically with the proposal
+        no longer awaiting admission. Does nothing if it no longer is."""
+        ...
+
+    def decline_lesson_proposal(self, proposal_id: str) -> None:
+        """Make the proposal no longer await admission, admitted as no Package. Does nothing if it
+        no longer is awaiting admission."""
         ...
 
 

@@ -53,13 +53,13 @@ Carried over from #19 (BS-002 Unresolved behavior). ADR-0010 settles how claims 
 
 ## Analysing a reopened Task
 
-A Task that ended can be reopened (#69), possibly after the Analyst analysed it and the Packager started packaging its Lessons Learned. Proposed direction, not yet decided: the Analyst analyses the whole Task again each time it ends, earlier Lessons Learned are kept, and the Packager supersedes any the new analysis replaces.
+A Task that ended can be reopened (#69), possibly after the Analyst analysed it and the Packager started packaging its Lessons Learned. Proposed direction, not yet decided: the Analyst analyses the whole Task again each time it ends.
 
-Interim rule (#17): every end queues the Task for the Analyst again, a queued Task that is reopened before its analysis waits until it ends again, and a re-analysis records only the Metric values the Task does not have yet, so values from an earlier analysis are kept. Likewise, a Task's claim/Trace cross-check is recorded once, by the first analysis that has its Evidence Pack and its whole Trace (#19). Its Outcome, by contrast, gets a new revision from every completed analysis (ADR-0011, #20), and every completed analysis proposes its own Lessons Learned and its own Questions and Metrics, keeping the earlier proposals (ADR-0012, #21; ADR-0013, #22). Whether and how the Packager supersedes a Lesson Learned a later analysis replaces is left to the Packager spec.
+Interim rule (#17): every end queues the Task for the Analyst again, a queued Task that is reopened before its analysis waits until it ends again, and a re-analysis records only the Metric values the Task does not have yet, so values from an earlier analysis are kept. Likewise, a Task's claim/Trace cross-check is recorded once, by the first analysis that has its Evidence Pack and its whole Trace (#19). Its Outcome, by contrast, gets a new revision from every completed analysis (ADR-0011, #20), and every completed analysis proposes its own Lessons Learned and its own Questions and Metrics, keeping the earlier proposals (ADR-0012, #21; ADR-0013, #22). The Packager admits each of those proposals as its own Lesson Learned and supersedes none (decided in #23).
 
 A consequence the spec #3 code review found (#78): because a re-analysis keeps the first values, the Outcome a reopened Task's re-analysis revises is assessed from Metric values of the Task's first end, such as a stale tool-call count. Recomputing them means letting a Task record a Metric value once per analysis, which changes the Data Package value rules (spec #1).
 
-**Blocks:** Analyst handling of reopened Tasks (Analyst spec, #3); recording a Metric value per analysis (GQM plan and Data Packages spec, #1); superseding replaced Lessons Learned (Packager spec, #4).
+**Blocks:** Analyst handling of reopened Tasks (Analyst spec, #3); recording a Metric value per analysis (GQM plan and Data Packages spec, #1).
 
 ## Outcome: human judgment and other downstream signals
 
@@ -77,7 +77,7 @@ A Task's start selects only Project Goals (#9), and the Analyst answers the Ques
 
 ## Long-lived processes reading an old snapshot
 
-Found in #17. `SqliteStore` keeps its connection in transaction mode (`autocommit=False`), so Python keeps a transaction open even after a commit. Once an `ExperienceBase` has read from the database, it keeps reading that same snapshot until its next write, and never sees what other processes have written since. Each short-lived CLI invocation or hook is unaffected. A long-lived process is not: the detached-worker test in #17 had to poll through fresh connections to see the worker's result. Options raised so far: end the read transaction after every public operation; open the connection in autocommit mode and wrap only writes in explicit transactions; or open a connection per operation.
+Found in #17. `SqliteStore` keeps its connection in transaction mode (`autocommit=False`), so Python keeps a transaction open even after a commit. Once an `ExperienceBase` has read from the database, it keeps reading that same snapshot until its next write, and never sees what other processes have written since. If another process has written in the meantime, that next write fails with "database is locked", and only the one after it succeeds (found in #23). Each short-lived CLI invocation or hook is unaffected. A long-lived process is not: the detached-worker test in #17 had to poll through fresh connections to see the worker's result. Options raised so far: end the read transaction after every public operation; open the connection in autocommit mode and wrap only writes in explicit transactions; or open a connection per operation.
 
 **Blocks:** the MCP pull server (ADR-0004: the stdio process the harness spawns, #41), and any other long-lived process that reads what workers or other sessions write.
 

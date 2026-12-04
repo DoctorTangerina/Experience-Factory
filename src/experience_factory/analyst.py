@@ -34,6 +34,7 @@ whole Trace.
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -370,6 +371,7 @@ class Analyst:
             kept_goals, kept_evidence = kept
             lessons.append(
                 LessonLearnedProposal(
+                    id=uuid.uuid4().hex,
                     task_id=analysis.task_id,
                     statement=candidate.statement,
                     package_type=candidate.package_type,
