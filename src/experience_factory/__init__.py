@@ -82,6 +82,7 @@ from experience_factory.outcomes import (
 )
 from experience_factory.packages import (
     ApplicabilityScope,
+    Baseline,
     MissingReasonError,
     Package,
     PackageError,
@@ -126,6 +127,7 @@ __all__ = [
     "ApprovalStateError",
     "AssessmentSource",
     "AttributeValue",
+    "Baseline",
     "ChangeInventory",
     "Characterization",
     "Claim",

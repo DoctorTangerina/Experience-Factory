@@ -37,6 +37,7 @@ from experience_factory.lessons import LessonLearnedProposal
 from experience_factory.outcomes import DownstreamSignalKind, Outcome
 from experience_factory.packager import Packager
 from experience_factory.packages import ExperienceBasePackages, Package, PackageState
+from experience_factory.relationship_packages import RelationshipPackages
 from experience_factory.sqlite_store import SqliteStore
 from experience_factory.step_models import ExperienceFactoryStep, StepModel, StepModels
 from experience_factory.storage import Store
@@ -68,7 +69,9 @@ class ExperienceBase:
         self._trace_retention = TraceRetention(store, store, store, self._traces)
         self._evidence_packs = EvidencePacks(store, store)
         self._packages = ExperienceBasePackages(store)
-        self._packager = Packager()
+        self._packager = Packager(
+            RelationshipPackages(store, store, self._packages, self._data_packages)
+        )
         self._step_models = StepModels(store)
         self._analyst = Analyst(
             store,
@@ -596,8 +599,8 @@ class ExperienceBase:
 
     def run_packager(self) -> None:
         """Run the Packager once across all Tasks: the periodic run a scheduled timer triggers
-        (ADR-0004). Admission, promotion, validation and retirement are not built yet, so a run
-        changes nothing."""
+        (ADR-0004). It computes the Relationship Packages from the Data Packages recorded so far.
+        Admission, promotion, validation and retirement are not built yet."""
         self._packager.run()
 
 
