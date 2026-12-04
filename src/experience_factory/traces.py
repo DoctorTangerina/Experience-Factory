@@ -38,7 +38,13 @@ class Prompt:
 
 @dataclass(frozen=True)
 class ToolCall:
-    """A tool the Project Agent called, with the arguments it passed and the result it got back."""
+    """A tool the Project Agent called, with the arguments it passed and the result it got back.
+
+    A command run is a tool call whose arguments hold the command as text under `command` and whose
+    result is an object holding its integer `exit_code`, such as
+    `ToolCall("bash", {"command": "uv run pytest"}, {"exit_code": 1, "stdout": "1 failed"})`. The
+    Analyst checks Evidence Pack claims against these runs (ADR-0010).
+    """
 
     tool: str
     arguments: dict[str, JsonValue]

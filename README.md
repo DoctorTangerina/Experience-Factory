@@ -40,4 +40,5 @@ uv run pyright               # type checking
 uv run ruff check . && uv run ruff format --check .
 uv run experience-factory goals list   # inspect the GQM plan (--db PATH or EXPERIENCE_FACTORY_DB)
 uv run experience-factory data-packages export out.parquet   # export Data Packages for analysis
+uv run experience-factory analyst run   # analyse every Task still queued (what the scheduled run does)
 ```

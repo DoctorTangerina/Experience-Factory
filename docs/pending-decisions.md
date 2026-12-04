@@ -9,7 +9,7 @@ How to maintain this file:
 
 ## Human interface for approvals
 
-How a human approves proposed Project Goals, Questions and Metrics, defines and retires Organization Goals, and vetoes or fast-tracks Packages at any stage. It might be a CLI, issues in the tracker, a web page or files in the repo. It also covers how the human finds what is waiting for them: the core does not yet list pending proposals (#10).
+How a human approves proposed Project Goals, Questions and Metrics, defines and retires Organization Goals, and vetoes or fast-tracks Packages at any stage. It might be a CLI, issues in the tracker, a web page or files in the repo. It also covers how the human finds what is waiting for them: the core lists the Questions and Metrics the Analyst proposed per Task (`gqm_proposals`, #22) and tells any element's approval state, but it does not list everything pending across the Organization (#10).
 
 **Blocks:** Goal lifecycle, package validation fast-track and veto, conflict flags raised to a human.
 
@@ -39,13 +39,66 @@ Carried over from #15 (BS-002). A Harness Adapter submits a Task's Evidence Pack
 - What happens when a Task ends with no Evidence Pack. Ending a Task does not check for one today, and `evidence_pack()` answers None for such a Task. Options are refusing to end the Task, or ending it and flagging the missing pack to the Analyst.
 - Whether Evidence Packs are scrubbed of secrets like Traces are. Their commands, pointers and free text could hold a credential. The core stores them as submitted.
 
-**Blocks:** a scenario for a missing Evidence Pack; Analyst handling of Tasks without one; scrubbing beyond Traces.
+The Analyst's side of a missing Evidence Pack is settled (#78, spec #3 BS-002): the Analyst does not cross-check a Task with no Evidence Pack, and the `evidence_pack.claim_trace_mismatches` Metric records no value for it. What is still open is whether ending a Task without one should be refused or flagged. The cross-check compares a pack's commands in scrubbed form, since the Trace it is checked against is scrubbed.
+
+**Blocks:** a Task ingestion scenario for ending a Task with no Evidence Pack; scrubbing beyond Traces.
+
+## Claim/Trace cross-check edge cases
+
+Carried over from #19 (BS-002 Unresolved behavior). ADR-0010 settles how claims are checked against the last run of their cited command. Still undecided:
+- Comparing a claim's cited outputs with what the Trace recorded. No rule was agreed, so spec #3 defers it.
+- A NOT_RUN claim whose cited command ran after the change it is meant to verify. A harness-neutral Trace cannot tell when a change happened, so NOT_RUN is taken at its word. Revisit if the Trace schema ever marks changes.
+
+**Blocks:** output comparison in the cross-check; checking NOT_RUN claims.
 
 ## Analysing a reopened Task
 
 A Task that ended can be reopened (#69), possibly after the Analyst analysed it and the Packager started packaging its Lessons Learned. Proposed direction, not yet decided: the Analyst analyses the whole Task again each time it ends, earlier Lessons Learned are kept, and the Packager supersedes any the new analysis replaces.
 
-**Blocks:** Analyst handling of reopened Tasks (Analyst spec).
+Interim rule (#17): every end queues the Task for the Analyst again, a queued Task that is reopened before its analysis waits until it ends again, and a re-analysis records only the Metric values the Task does not have yet, so values from an earlier analysis are kept. Likewise, a Task's claim/Trace cross-check is recorded once, by the first analysis that has its Evidence Pack and its whole Trace (#19). Its Outcome, by contrast, gets a new revision from every completed analysis (ADR-0011, #20), and every completed analysis proposes its own Lessons Learned and its own Questions and Metrics, keeping the earlier proposals (ADR-0012, #21; ADR-0013, #22). Whether and how the Packager supersedes a Lesson Learned a later analysis replaces is left to the Packager spec.
+
+A consequence the spec #3 code review found (#78): because a re-analysis keeps the first values, the Outcome a reopened Task's re-analysis revises is assessed from Metric values of the Task's first end, such as a stale tool-call count. Recomputing them means letting a Task record a Metric value once per analysis, which changes the Data Package value rules (spec #1).
+
+**Blocks:** Analyst handling of reopened Tasks (Analyst spec, #3); recording a Metric value per analysis (GQM plan and Data Packages spec, #1); superseding replaced Lessons Learned (Packager spec, #4).
+
+## Outcome: human judgment and other downstream signals
+
+Carried over from #20 (BS-003 Unresolved behavior). ADR-0011 settles how the Analyst infers and revises a Task's Outcome per Goal, and the core takes a revert as a downstream signal through `report_downstream_signal`. Still undecided:
+- How much more human judgment weighs than inferred assessments when the two disagree. "Weighted higher" was agreed, but not how much. Assessments record their source, which is always `inferred` so far, and the core has no operation for a human's judgment yet.
+- Which downstream signals other than a revert count, such as a reopened issue, and how they reach the core. Only the public API takes them, and no Harness Adapter or CLI command reports them yet.
+
+**Blocks:** a scenario for conflicting human and inferred judgments; downstream signal kinds beyond a revert; reporting signals from a Harness Adapter or the CLI.
+
+## Organization Goals in analysis
+
+A Task's start selects only Project Goals (#9), and the Analyst answers the Questions of the Task's selected Goals (#17), so Organization Goals' Metrics are never extracted. Organization Goals "apply to every Project in the Organization" (CONTEXT.md), which suggests every Task should be measured against them. Options raised so far: the Analyst also answers every Organization Goal in force for each Task; or the Advisor may select Organization Goals for a Task.
+
+**Blocks:** extracting Organization Goal Metrics, and with it the default Organization Goals.
+
+## Long-lived processes reading an old snapshot
+
+Found in #17. `SqliteStore` keeps its connection in transaction mode (`autocommit=False`), so Python keeps a transaction open even after a commit. Once an `ExperienceBase` has read from the database, it keeps reading that same snapshot until its next write, and never sees what other processes have written since. Each short-lived CLI invocation or hook is unaffected. A long-lived process is not: the detached-worker test in #17 had to poll through fresh connections to see the worker's result. Options raised so far: end the read transaction after every public operation; open the connection in autocommit mode and wrap only writes in explicit transactions; or open a connection per operation.
+
+**Blocks:** the MCP pull server (ADR-0004: the stdio process the harness spawns, #41), and any other long-lived process that reads what workers or other sessions write.
+
+## Scheduled timer
+
+ADR-0004 decides there is a scheduled timer, a systemd user timer or cron, that runs the periodic Packager and retries failed work. What exists so far: `experience-factory analyst run` analyses every Task still queued, retrying work a detached worker did not finish (#17). It exits non-zero and names each Task whose analysis failed; those Tasks stay queued. Still undecided:
+- Who installs the timer: the Harness Adapter's installation (#39), a CLI command, or documentation the user follows.
+- How often it runs.
+- What it runs. The Packager run and `apply_trace_retention` have no CLI command yet. Options: one combined command (Analyst retries, the Packager, Trace retention), or one timer entry per job.
+- Platforms other than Linux (launchd on macOS, Task Scheduler on Windows).
+- What happens to a Task whose analysis fails on every run. Today it is retried on every run with no limit and no alert beyond the run's exit status.
+
+**Blocks:** retrying failed analysis, periodic Packager runs, and Trace retention in a real installation.
+
+## Experience Factory cost as Metrics
+
+Token usage and cost are recorded per Analyst run, one analysis of one Task, per model actually used (#18). ADR-0005 also says they are Metrics in the system's own GQM plan, per run, per Task and per role, and that plan does not exist yet. Still undecided: which Goal and Questions they answer, how per-role cost is recorded once the Advisor and Packager make LLM calls, and how prices are kept current (the Anthropic adapter holds a price table; a model it cannot price records an unknown cost).
+
+Recording cost per Task and as Metrics was moved out of the Analyst spec to the Self-evaluation spec (#6) in #78; spec #3 keeps only the per-run recording.
+
+**Blocks:** self-evaluation of what the Experience Factory costs (#6).
 
 ## Offline replay benchmark
 

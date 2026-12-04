@@ -1,9 +1,10 @@
 """BS-003 and Trace retention: each Project sets a Trace retention window, and applying retention
-reduces Traces past it to the spans cited by live Lessons Learned or Packages. Driven through the
-core public API, the way a Harness Adapter and the scheduled timer would."""
+reduces Traces past it to the spans cited by live Lessons Learned or Packages, or by Lesson Learned
+proposals awaiting admission (`test_lesson_learned_proposals` covers those). Driven through the core
+public API, the way a Harness Adapter and the scheduled timer would."""
 
 from collections.abc import Iterator
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -33,6 +34,7 @@ from experience_factory import (
 from tests.support import (
     PROJECT,
     ArrangeableExperienceBase,
+    FakeClock,
     FakeHarnessAdapter,
     define_goal,
     define_project_goal,
@@ -86,19 +88,6 @@ PACK = EvidencePack(
 )
 
 
-class FakeClock:
-    """The time the core reads, moved forward by the test."""
-
-    def __init__(self) -> None:
-        self.now = datetime(2026, 11, 1, 12, 0, tzinfo=UTC)
-
-    def __call__(self) -> datetime:
-        return self.now
-
-    def advance(self, by: timedelta) -> None:
-        self.now += by
-
-
 @pytest.fixture
 def clock() -> FakeClock:
     return FakeClock()
@@ -146,21 +135,21 @@ def cite(
     )
 
 
-def record_extracted_metric(
-    experience_base: ArrangeableExperienceBase, goal: Goal, task: Task
+def extract_tool_calls(
+    experience_base: ArrangeableExperienceBase, selected: Goal, task: Task
 ) -> None:
-    """Record a Metric value for `task`, whose start is recorded, as the Analyst does after
-    extracting it."""
-    question = experience_base.add_question(goal.id, text="How many tool calls does a Task make?")
-    metric = experience_base.add_metric(
+    """Have the Analyst extract a Metric of `selected`, a Goal the ended `task` selected."""
+    question = experience_base.add_question(
+        selected.id, text="How many tool calls does a Task make?"
+    )
+    experience_base.add_metric(
         question.id,
         name="tool calls per Task",
         definition="Number of tool calls in the Task's Trace.",
         kind=MetricKind.OBJECTIVE,
+        computation="trace.tool_calls",
     )
-    experience_base.record_metric_value(
-        task.id, metric_id=metric.id, metric_version=metric.version, value=1.0
-    )
+    experience_base.run_analyst(task.id)
 
 
 # BS-003: Trace retention keeps only what is cited
@@ -173,16 +162,18 @@ def test_an_expired_trace_keeps_only_the_span_cited_by_a_live_lesson_learned(
     clock: FakeClock,
 ) -> None:
     experience_base.set_trace_retention_window(PROJECT, WINDOW)
+    selected = define_project_goal(experience_base)
     task = start_task(adapter)
     experience_base.record_task_start(
         task.id,
         characterization=Characterization(schema_version="1", attributes={"task_type": "bugfix"}),
-        goal_ids=[define_project_goal(experience_base).id],
+        goal_ids=[selected.id],
         holdout=False,
     )
     adapter.end_task(task)
-    record_extracted_metric(experience_base, goal, task)
+    extract_tool_calls(experience_base, selected, task)
     metrics_before = experience_base.data_package_records()
+    assert [record.value for record in metrics_before] == [1]
     cited = experience_base.trace(task.id).spans[1]
     cite(experience_base, goal, task, [cited.reference])
     clock.advance(WINDOW + timedelta(days=1))

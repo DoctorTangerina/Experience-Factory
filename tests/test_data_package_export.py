@@ -106,3 +106,48 @@ def test_each_exported_value_carries_its_measurement_context(
         }
     ]
     assert row["holdout"] is True
+
+
+def test_an_exported_objective_value_names_the_computation_that_measured_it(
+    experience_base: ExperienceBase, goal: Goal, tmp_path: Path
+) -> None:
+    question = experience_base.add_question(goal.id, text="How many tool calls does a Task make?")
+    metric = experience_base.add_metric(
+        question.id,
+        name="tool calls per Task",
+        definition="Number of tool calls in the Task's Trace.",
+        kind=MetricKind.OBJECTIVE,
+        computation="trace.tool_calls",
+    )
+    task = open_started_task(experience_base, goal_ids=[goal.id])
+    experience_base.record_metric_value(task.id, metric_id=metric.id, metric_version=1, value=14)
+
+    [row] = exported_rows(experience_base, tmp_path / "data-packages.parquet")
+
+    assert row["metric_computation"] == "trace.tool_calls"
+
+
+@pytest.mark.parametrize(
+    ("produced_by", "flagged"),
+    [("claude-sonnet-5-5-20261101", False), ("claude-sonnet-5", True)],
+)
+def test_an_exported_judged_value_is_flagged_when_another_model_produced_it(
+    experience_base: ExperienceBase,
+    goal: Goal,
+    plan_adherence_v2: Metric,
+    tmp_path: Path,
+    produced_by: str,
+    flagged: bool,
+) -> None:
+    task = open_started_task(experience_base, goal_ids=[goal.id])
+    experience_base.record_metric_value(
+        task.id,
+        metric_id=plan_adherence_v2.id,
+        metric_version=plan_adherence_v2.version,
+        value=4,
+        judged_by_model=produced_by,
+    )
+
+    [row] = exported_rows(experience_base, tmp_path / "data-packages.parquet")
+
+    assert row["judged_by_other_model"] is flagged

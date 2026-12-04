@@ -41,12 +41,16 @@ The synchronous, read-only Experience Factory role at Task start. It characteriz
 _Avoid_: Retriever, recommender
 
 **Analyst**:
-The Experience Factory role that examines one finished Task. It extracts Metrics by answering Questions over the Trace and Evidence Pack, assesses the Outcome, and proposes Lessons Learned.
+The Experience Factory role that examines one finished Task. It extracts Metrics by answering Questions over the Trace and Evidence Pack, assesses the Outcome, proposes Lessons Learned, and proposes Questions and Metrics for what the GQM plan cannot measure yet, which a human approves (ADR-0013).
 _Avoid_: Reflector, reviewer
 
 **Packager**:
 The Experience Factory role that admits Lessons Learned to the Experience Base and works across many Tasks to generalize, validate and retire Packages. It is the only writer of the Experience Base. It runs periodically, and also on demand to admit a Predecessor Task's Lessons Learned.
 _Avoid_: Consolidator, curator
+
+**Step Model**:
+The model (provider, model, effort) the Organization sets for one LLM step of the Experience Factory, such as assessing Outcomes. A step with no Step Model is not run. It is not a judge: a judge belongs to a Judged Metric's definition, though a Judged Metric the Analyst proposes takes the proposing step's model as its judge (ADR-0013).
+_Avoid_: Judge (for a step's model)
 
 **Experience Base**:
 The store of packaged experience that agents read from. Only the Packager writes to it.
@@ -77,7 +81,7 @@ Decision guidance about how to conduct work: when to plan, when to ask the human
 A validated dataset of per-Task Metric values with their Characterization and Goals. It is never given to Project Agents.
 
 **Lesson Learned**:
-The entry state of a Package: a lesson the Analyst proposed and the Packager admitted, but nobody has validated yet, with a tentative package type. It must be linked to at least one Goal, to its evidence and to the Characterization it came from. Only Project Agents in the Project it came from can see it.
+The entry state of a Package: a lesson the Analyst proposed and the Packager admitted, but nobody has validated yet, with a tentative package type: Product, Process, Tool or Management, the types an LLM writes (ADR-0012). It must be linked to at least one Goal, to its evidence and to the Characterization it came from. Only Project Agents in the Project it came from can see it.
 _Avoid_: Insight, memory, note
 
 **Candidate Package**:
@@ -101,7 +105,7 @@ _Avoid_: Tags, filter, context
 The list of titles and one-line summaries of next-best matching Packages that the Advisor gives a Project Agent alongside the full Packages it pushes, so the agent can pull more on demand.
 
 **Trace**:
-The record of what a Project Agent did during a Task, captured by its harness and converted by the Harness Adapter into a harness-neutral form. Traces are kept only for a per-Project retention window, counted from the Task's most recent end; an open Task's Trace is kept whole, and so are the Traces of a Project that has not set a window. After it, only the extracted Metrics, the Evidence Pack and the spans cited by live (not Retired or Superseded) Lessons Learned or Packages survive, and a kept span goes once nothing live cites it.
+The record of what a Project Agent did during a Task, captured by its harness and converted by the Harness Adapter into a harness-neutral form. Traces are kept only for a per-Project retention window, counted from the Task's most recent end; an open Task's Trace is kept whole, and so are the Traces of a Project that has not set a window. After it, only the extracted Metrics, the Evidence Pack and the spans cited by live (not Retired or Superseded) Lessons Learned or Packages, or by the Analyst's Lesson Learned proposals awaiting admission, survive, and a kept span goes once nothing live and no proposal awaiting admission cites it.
 _Avoid_: Log, transcript, episode
 
 **Evidence Pack**:
@@ -123,8 +127,12 @@ The description of a Project or Task used to find similar past experience: a ver
 _Avoid_: Profile, metadata, tags
 
 **Outcome**:
-How well a Task went, judged per Goal from Trace signals, downstream signals and optional human judgment. An Outcome can be revised after the Task ends.
+How well a Task went, judged per Goal from Trace signals, downstream signals and optional human judgment. Each Goal's assessment rates the Task positive, mixed or negative. An Outcome can be revised after the Task ends, and every revision is kept (ADR-0011).
 _Avoid_: Success, result, score
+
+**Downstream signal**:
+Something that happens to a Task's change after the Task ended, such as a revert, and is reported to the core. It revises the Task's Outcome through a re-analysis.
+_Avoid_: Event, feedback
 
 ### Measurement
 
@@ -142,11 +150,11 @@ A Goal for one Project, proposed by the Experience Factory from the Project's Ch
 A GQM question that refines a Goal into something answerable from Traces and Evidence Packs.
 
 **Metric**:
-A GQM metric: a defined, versioned measurement that answers a Question. A Metric's definition is its text, kind, rubric and judge taken together; changing any of them changes the definition, and changing a Metric's definition creates a new Metric.
+A GQM metric: a defined, versioned measurement that answers a Question. A Metric's definition is its text, kind, rubric, judge and computation taken together; changing any of them changes the definition, and changing a Metric's definition creates a new Metric.
 _Avoid_: KPI, stat
 
 **Objective Metric**:
-A Metric computed deterministically from Traces or downstream signals.
+A Metric computed deterministically from Traces, Evidence Packs or downstream signals, by the built-in computation its definition names. An Objective Metric that names no computation is not extracted.
 
 **Judged Metric**:
 A Metric assessed by an LLM against a rubric. The judge's identity (provider, model, effort) is part of the Metric's definition. Anything relying on a Judged Metric is flagged as such.

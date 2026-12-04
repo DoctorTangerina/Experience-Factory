@@ -15,6 +15,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from experience_factory.foundation_model import is_same_model
 from experience_factory.gqm import (
     ApprovalState,
     Goal,
@@ -100,6 +101,22 @@ class DataPackageRecord:
     goals: tuple[Goal, ...]
     holdout: bool
 
+    @property
+    def is_judged(self) -> bool:
+        """Whether the value was assessed by an LLM against a rubric (a Judged Metric's value), so
+        that anything relying on it is flagged as relying on a Judged Metric."""
+        return self.metric.definition.kind is MetricKind.JUDGED
+
+    @property
+    def judged_by_other_model(self) -> bool:
+        """Whether a judged value was produced by a model other than the judge its Metric's
+        definition names, such as after a refusal fallback (ADR-0005). A dated snapshot of the
+        judge's model counts as the judge's model."""
+        judge = self.metric.definition.judge
+        if not self.is_judged or judge is None or self.judged_by_model is None:
+            return False
+        return not is_same_model(judge.model, self.judged_by_model)
+
 
 class DataPackages:
     """Records Task starts and Metric values, enforcing the Data Package rules before storing."""
@@ -170,5 +187,10 @@ class DataPackages:
             judged_by_model=judged_by_model,
         )
 
-    def records(self) -> list[DataPackageRecord]:
-        return self._store.list_data_package_records()
+    def has_metric_value(self, task_id: str, metric_id: str, metric_version: int) -> bool:
+        """Whether the Task already has a value for this Metric version."""
+        return self._store.has_metric_value(task_id, metric_id, metric_version)
+
+    def records(self, task_id: str | None = None) -> list[DataPackageRecord]:
+        """The records of the Task with id `task_id`, or of every Task if None."""
+        return self._store.list_data_package_records(task_id)

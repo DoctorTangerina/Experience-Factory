@@ -9,9 +9,16 @@ import pytest
 
 from experience_factory import (
     Characterization,
+    ClaimStatus,
     ConflictingContinuationError,
+    DownstreamSignalKind,
+    EvidencePack,
     ExperienceBase,
+    Manifest,
+    PlanLedger,
     PredecessorsFixedError,
+    Rationale,
+    RisksAndAssumptions,
     TaskNotOpenError,
     TraceSegment,
     UnknownTaskError,
@@ -342,6 +349,14 @@ def test_a_dependency_on_a_task_of_another_project_is_refused(
 
 UNKNOWN = "no-such-task"
 NO_CHARACTERIZATION = Characterization(schema_version="1", attributes={})
+PACK = EvidencePack(
+    claims=(),
+    plan=PlanLedger(conceptual_plan="fix it", executed_approach="fixed it"),
+    rationale=Rationale(approach_taken="fix it"),
+    exploration_archive=(),
+    risks=RisksAndAssumptions(),
+    manifest=Manifest(overall_status=ClaimStatus.NOT_RUN, producer="test"),
+)
 
 
 def _record_start(eb: ExperienceBase) -> object:
@@ -354,6 +369,10 @@ def _record_value(eb: ExperienceBase) -> object:
     return eb.record_metric_value(UNKNOWN, metric_id="m", metric_version=1, value=1)
 
 
+def _report_revert(eb: ExperienceBase) -> object:
+    return eb.report_downstream_signal(UNKNOWN, DownstreamSignalKind.REVERT, reference="abc123")
+
+
 TASK_OPERATIONS: dict[str, Callable[[ExperienceBase], object]] = {
     "get_task": lambda eb: eb.get_task(UNKNOWN),
     "end_task": lambda eb: eb.end_task(UNKNOWN),
@@ -363,9 +382,17 @@ TASK_OPERATIONS: dict[str, Callable[[ExperienceBase], object]] = {
         UNKNOWN, TraceSegment(events=())
     ),
     "trace": lambda eb: eb.trace(UNKNOWN),
+    "submit_evidence_pack": lambda eb: eb.submit_evidence_pack(UNKNOWN, PACK),
     "evidence_pack": lambda eb: eb.evidence_pack(UNKNOWN),
     "record_task_start": _record_start,
     "record_metric_value": _record_value,
+    "run_analyst": lambda eb: eb.run_analyst(UNKNOWN),
+    "report_downstream_signal": _report_revert,
+    "outcome": lambda eb: eb.outcome(UNKNOWN),
+    "outcome_revisions": lambda eb: eb.outcome_revisions(UNKNOWN),
+    "proposed_lessons_learned": lambda eb: eb.proposed_lessons_learned(UNKNOWN),
+    "gqm_proposals": lambda eb: eb.gqm_proposals(UNKNOWN),
+    "claim_trace_mismatches": lambda eb: eb.claim_trace_mismatches(UNKNOWN),
 }
 
 

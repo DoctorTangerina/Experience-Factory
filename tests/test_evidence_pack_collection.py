@@ -307,3 +307,22 @@ def test_each_task_keeps_its_own_evidence_pack(
 
     assert experience_base.evidence_pack(first.id) == _core_pack(claim_status="PASS")
     assert experience_base.evidence_pack(second.id) == _core_pack(claim_status="FAIL")
+
+
+def test_an_evidence_items_expected_exit_code_is_stored_with_it(db_path: Path) -> None:
+    pack = _core_pack()
+    pack = replace(
+        pack,
+        manifest=replace(
+            pack.manifest,
+            evidence=(replace(pack.manifest.evidence[0], expected_exit_code=1),),
+        ),
+    )
+    with open_experience_base(db_path) as experience_base:
+        task = FakeHarnessAdapter(experience_base).start_session()
+        FakeHarnessAdapter(experience_base).submit(task, pack)
+
+    with open_experience_base(db_path) as reopened:
+        stored = reopened.evidence_pack(task.id)
+        assert stored is not None
+        assert stored.manifest.evidence[0].expected_exit_code == 1

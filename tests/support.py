@@ -1,5 +1,5 @@
 """Test support shared across the suite: an Experience Base that tests can arrange Packages in, the
-Goal those Packages link to, and a fake Harness Adapter.
+Goal those Packages link to, a fake Harness Adapter and a fake foundation model.
 
 Only the Packager writes the Experience Base (ADR-0001), so the core public API cannot put a Package
 into it. Tests that need Packages in some state before a Packager run arrange them through
@@ -7,6 +7,7 @@ into it. Tests that need Packages in some state before a Packager run arrange th
 """
 
 from collections.abc import Iterable, Sequence
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from experience_factory import (
@@ -15,15 +16,22 @@ from experience_factory import (
     Clock,
     EvidencePack,
     ExperienceBase,
+    FoundationModel,
+    FoundationModelCapability,
     Goal,
     HarnessCapability,
+    JsonValue,
+    ModelRequest,
+    ModelResponse,
     Package,
     PackageState,
     PackageType,
     Provenance,
     Task,
+    TokenUsage,
     TraceSegment,
 )
+from experience_factory.analysis_worker import StartAnalyst
 from experience_factory.clock import utc_now
 from experience_factory.packages import ExperienceBasePackages
 from experience_factory.sqlite_store import SqliteStore
@@ -36,8 +44,17 @@ class ArrangeableExperienceBase(ExperienceBase):
     """The Experience Base the core opens, plus a way to put Packages straight into it in any state,
     with the same checks a Package written by the Packager gets."""
 
-    def __init__(self, store: SqliteStore, *, clock: Clock = utc_now) -> None:
-        super().__init__(store, clock=clock)
+    def __init__(
+        self,
+        store: SqliteStore,
+        *,
+        clock: Clock = utc_now,
+        start_analyst: StartAnalyst | None = None,
+        foundation_models: Iterable[FoundationModel] = (),
+    ) -> None:
+        super().__init__(
+            store, clock=clock, start_analyst=start_analyst, foundation_models=foundation_models
+        )
         self._arranged_packages = ExperienceBasePackages(store)
 
     def arrange_package(
@@ -90,10 +107,22 @@ class ArrangeableExperienceBase(ExperienceBase):
 
 
 def open_arrangeable_experience_base(
-    path: Path | str, *, clock: Clock = utc_now
+    path: Path | str,
+    *,
+    clock: Clock = utc_now,
+    start_analyst: StartAnalyst | None = None,
+    foundation_models: Iterable[FoundationModel] = (),
 ) -> ArrangeableExperienceBase:
-    """Open (creating if needed) the Experience Base at `path`, as `open_experience_base` does."""
-    return ArrangeableExperienceBase(SqliteStore(Path(path)), clock=clock)
+    """Open (creating if needed) the Experience Base at `path`, as `open_experience_base` does,
+    except that ending a Task starts no Analyst worker unless `start_analyst` is given: the queued
+    Task waits for `run_analyst`, as it would for the scheduled run. Its foundation models are
+    `foundation_models` only, so no test reaches a real provider."""
+    return ArrangeableExperienceBase(
+        SqliteStore(Path(path)),
+        clock=clock,
+        start_analyst=start_analyst,
+        foundation_models=foundation_models,
+    )
 
 
 def define_goal(experience_base: ExperienceBase) -> Goal:
@@ -171,3 +200,70 @@ class FakeHarnessAdapter:
 
     def declare(self, capabilities: Iterable[HarnessCapability]) -> None:
         self._experience_base.declare_harness_adapter(self.name, capabilities=capabilities)
+
+
+FAKE_PROVIDER = "fake"
+
+
+class FakeFoundationModel:
+    """A deterministic foundation model at the boundary (ADR-0005), for provider `FAKE_PROVIDER`.
+
+    Every request gets `answer`, or `outcome_answer` if its output schema asks for a rating (an
+    Outcome assessment), or `lesson_answer` if it asks for lessons (a Lesson Learned proposal), or
+    `gqm_answer` if it asks for Questions (a GQM proposal),
+    from the model the request names unless `served_by` names another (as a provider's refusal
+    fallback would), using `input_tokens` and `output_tokens`. It prices usage at
+    $1 per million input tokens and $2 per million output tokens, except for a model named
+    "fake-unpriced", which it cannot price.
+    """
+
+    provider = FAKE_PROVIDER
+    capabilities: frozenset[FoundationModelCapability] = frozenset()
+
+    def __init__(self) -> None:
+        self.answer: dict[str, JsonValue] = {"reasoning": "A sound plan.", "value": 3}
+        self.outcome_answer: dict[str, JsonValue] = {
+            "reasoning": "The flaky test passes and nothing regressed.",
+            "rating": "positive",
+            "evidence": [],
+        }
+        self.lesson_answer: dict[str, JsonValue] = {"lessons": []}
+        self.gqm_answer: dict[str, JsonValue] = {"metrics": [], "questions": []}
+        self.served_by: str | None = None
+        self.input_tokens = 500
+        self.output_tokens = 50
+
+    def complete(self, request: ModelRequest) -> ModelResponse:
+        properties = request.output_schema.get("properties")
+        asks_for = properties if isinstance(properties, dict) else {}
+        if "rating" in asks_for:
+            output = self.outcome_answer
+        elif "lessons" in asks_for:
+            output = self.lesson_answer
+        elif "questions" in asks_for:
+            output = self.gqm_answer
+        else:
+            output = self.answer
+        return ModelResponse(
+            output=dict(output),
+            model=self.served_by or request.model,
+            usage=TokenUsage(input_tokens=self.input_tokens, output_tokens=self.output_tokens),
+        )
+
+    def cost_usd(self, model: str, usage: TokenUsage) -> float | None:
+        if model == "fake-unpriced":
+            return None
+        return (usage.input_tokens * 1 + usage.output_tokens * 2) / 1_000_000
+
+
+class FakeClock:
+    """The time the core reads, moved forward by the test."""
+
+    def __init__(self) -> None:
+        self.now = datetime(2026, 11, 1, 12, 0, tzinfo=UTC)
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    def advance(self, by: timedelta) -> None:
+        self.now += by

@@ -8,9 +8,13 @@ from pathlib import Path
 from types import TracebackType
 from typing import Self
 
+from experience_factory.analysis_worker import StartAnalyst, detached_analyst_worker
+from experience_factory.analyst import Analyst, AnalystRun
+from experience_factory.claim_cross_check import ClaimTraceMismatch
 from experience_factory.clock import Clock, utc_now
 from experience_factory.data_packages import Characterization, DataPackageRecord, DataPackages
 from experience_factory.evidence_packs import EvidencePack, EvidencePacks
+from experience_factory.foundation_model import FoundationModel, FoundationModels
 from experience_factory.gqm import (
     ApprovalState,
     Goal,
@@ -23,14 +27,18 @@ from experience_factory.gqm import (
     MetricKind,
     Question,
 )
+from experience_factory.gqm_proposals import GqmProposal
 from experience_factory.harness_adapters import (
     HarnessAdapters,
     HarnessCapabilities,
     HarnessCapability,
 )
+from experience_factory.lessons import LessonLearnedProposal
+from experience_factory.outcomes import DownstreamSignalKind, Outcome
 from experience_factory.packager import Packager
 from experience_factory.packages import ExperienceBasePackages, Package, PackageState
 from experience_factory.sqlite_store import SqliteStore
+from experience_factory.step_models import ExperienceFactoryStep, StepModel, StepModels
 from experience_factory.storage import Store
 from experience_factory.tasks import Task, TaskBoundaries
 from experience_factory.trace_retention import TraceRetention
@@ -41,18 +49,38 @@ class ExperienceBase:
     """One open Experience Base: the GQM plan, Data Packages, Packages and, later, everything
     else."""
 
-    def __init__(self, store: Store, *, clock: Clock = utc_now) -> None:
+    def __init__(
+        self,
+        store: Store,
+        *,
+        clock: Clock = utc_now,
+        start_analyst: StartAnalyst | None = None,
+        foundation_models: Iterable[FoundationModel] = (),
+    ) -> None:
         self._store = store
         self._clock = clock
+        self._start_analyst = start_analyst
         self._plan = GqmPlan(store)
         self._data_packages = DataPackages(store, store)
         self._task_boundaries = TaskBoundaries(store, clock)
         self._harness_adapters = HarnessAdapters(store)
         self._traces = Traces(store, store)
-        self._trace_retention = TraceRetention(store, store, self._traces)
+        self._trace_retention = TraceRetention(store, store, store, self._traces)
         self._evidence_packs = EvidencePacks(store, store)
         self._packages = ExperienceBasePackages(store)
         self._packager = Packager()
+        self._step_models = StepModels(store)
+        self._analyst = Analyst(
+            store,
+            store,
+            self._plan,
+            self._traces,
+            self._evidence_packs,
+            self._data_packages,
+            self._step_models,
+            FoundationModels(foundation_models),
+            clock,
+        )
 
     def close(self) -> None:
         self._store.close()
@@ -128,10 +156,8 @@ class ExperienceBase:
         return self._plan.add_question(goal_id, text=text)
 
     def propose_question(self, goal_id: str, *, text: str) -> Question:
-        """Propose a Question refining the Goal with id `goal_id` (the Analyst's operation).
-
-        It is not in force until a human approves it.
-        """
+        """Propose a Question refining the Goal with id `goal_id`. It is not in force until a human
+        approves it. The Analyst's own proposals come from its analyses (`gqm_proposals`)."""
         return self._plan.add_question(goal_id, text=text, state=ApprovalState.PROPOSED)
 
     def approve_question(self, question_id: str) -> None:
@@ -160,16 +186,21 @@ class ExperienceBase:
         kind: MetricKind,
         rubric: str | None = None,
         judge: Judge | None = None,
+        computation: str | None = None,
     ) -> Metric:
         """Answer the Question with id `question_id` by a Metric of the given kind, in force at
         once (a human added it).
 
         A Judged Metric must carry the rubric it is assessed against and the judge that assesses it.
+        An Objective Metric is extracted by the Analyst if it names its `computation`, the id of
+        the deterministic code that measures it (`objective_metrics`).
         """
         return self._plan.add_metric(
             question_id,
             name=name,
-            definition=MetricDefinition(text=definition, kind=kind, rubric=rubric, judge=judge),
+            definition=MetricDefinition(
+                text=definition, kind=kind, rubric=rubric, judge=judge, computation=computation
+            ),
         )
 
     def propose_metric(
@@ -181,14 +212,17 @@ class ExperienceBase:
         kind: MetricKind,
         rubric: str | None = None,
         judge: Judge | None = None,
+        computation: str | None = None,
     ) -> Metric:
-        """Propose a Metric answering the Question with id `question_id` (the Analyst's
-        operation). It is checked like an added Metric, and not in force until a human approves
-        it."""
+        """Propose a Metric answering the Question with id `question_id`. It is checked like an
+        added Metric, and not in force until a human approves it. The Analyst's own proposals come
+        from its analyses (`gqm_proposals`)."""
         return self._plan.add_metric(
             question_id,
             name=name,
-            definition=MetricDefinition(text=definition, kind=kind, rubric=rubric, judge=judge),
+            definition=MetricDefinition(
+                text=definition, kind=kind, rubric=rubric, judge=judge, computation=computation
+            ),
             state=ApprovalState.PROPOSED,
         )
 
@@ -199,6 +233,11 @@ class ExperienceBase:
     def reject_metric(self, metric_id: str) -> None:
         """Reject the proposed Metric with id `metric_id`. It is never in force."""
         self._plan.change_approval_state(GqmElement.METRIC, metric_id, ApprovalState.REJECTED)
+
+    def approval_state(self, element: GqmElement, element_id: str) -> ApprovalState:
+        """Where the GQM plan element `element` with id `element_id` stands: proposed, approved,
+        rejected or retired (only Goals are retired). Only approved elements are in force."""
+        return self._plan.approval_state(element, element_id)
 
     def metrics_in_force(self, question_id: str) -> list[Metric]:
         """The Metrics in force for the Question with id `question_id`, at their latest versions
@@ -214,6 +253,7 @@ class ExperienceBase:
         kind: MetricKind,
         rubric: str | None = None,
         judge: Judge | None = None,
+        computation: str | None = None,
     ) -> Metric:
         """Change the definition of the Metric with id `metric_id`, creating its next version (a
         human's operation).
@@ -224,7 +264,10 @@ class ExperienceBase:
         cannot be redefined.
         """
         return self._plan.redefine_metric(
-            metric_id, MetricDefinition(text=definition, kind=kind, rubric=rubric, judge=judge)
+            metric_id,
+            MetricDefinition(
+                text=definition, kind=kind, rubric=rubric, judge=judge, computation=computation
+            ),
         )
 
     def list_organization_goals(self) -> list[Goal]:
@@ -266,12 +309,142 @@ class ExperienceBase:
 
     def end_task(self, task_id: str) -> None:
         """End the open Task with id `task_id`. A later session that continues it, or names its
-        work item, reopens it. Its Trace ages from its most recent end."""
+        work item, reopens it. Its Trace ages from its most recent end.
+
+        Ending the Task queues it for the Analyst and starts the Analyst's worker for it, which
+        runs in a detached process and does not hold up the caller (ADR-0004).
+        """
         self._task_boundaries.end_task(task_id)
+        if self._start_analyst is not None:
+            self._start_analyst(task_id)
 
     def get_task(self, task_id: str) -> Task:
         """The Task with id `task_id`."""
         return self._task_boundaries.get_task(task_id)
+
+    # The Analyst
+
+    def queued_for_analysis(self) -> list[str]:
+        """The ids of the Tasks queued for the Analyst, in the order they were last queued. Each
+        end of a Task queues it, and analysing it takes it out of the queue."""
+        return self._analyst.queued()
+
+    def run_analyst(self, task_id: str | None = None) -> None:
+        """Analyse the queued Task with id `task_id`, or every queued Task if None, one at a time
+        in the order queued: record the Metric values of each Task's selected Goals in force in the
+        Data Packages. Objective Metric values are computed from the Task's Trace; Judged Metric
+        values are assessed against their rubric, from the Trace and Evidence Pack, by the judge
+        each Metric's definition names, and record the model that actually produced them. Each
+        Task's Evidence Pack claims are checked against its Trace, and the claim/Trace mismatches
+        found are recorded (`claim_trace_mismatches`).
+
+        The detached worker a Task's end starts runs this for that Task; the scheduled timer runs
+        it for every queued Task, retrying work a worker did not finish (ADR-0004). A Task reopened
+        since it was queued stays queued until it ends again. A Task analysed before keeps the
+        Metric values already recorded for it.
+
+        A Task leaves the queue only once its analysis completes, so a worker that dies mid-way
+        leaves it for the next run. If a Task's analysis fails, the other queued Tasks are still
+        analysed, the failed one stays queued, and AnalysisFailedError names it.
+
+        Each Task's analysis, completed or failed, is recorded as an Analyst run with the tokens it
+        used and their cost (`analyst_runs`).
+
+        Last, each analysis assesses the Task's Outcome per selected Goal in force, with the model
+        set for the Outcome step, and records the Outcome's next revision (`outcome`), then
+        proposes Lessons Learned that serve those Goals, with the model set for the Lesson Learned
+        proposal step (`proposed_lessons_learned`). Unlike Metric extraction, both run even once
+        retention has reduced the Trace, from what was kept.
+        """
+        self._analyst.run(task_id)
+
+    def analyst_runs(self) -> list[AnalystRun]:
+        """Every Analyst run, one analysis of one Task, in the order run: whether it completed and
+        the tokens it used, with their cost, per model actually used."""
+        return self._analyst.runs()
+
+    def set_step_model(self, step: ExperienceFactoryStep, model: StepModel) -> None:
+        """Make `model` the Organization's Step Model for the Experience Factory's LLM step `step`
+        (a human's operation, ADR-0005). A later setting replaces the earlier one. A step with no
+        model is not run: without a model for the Outcome step, the Analyst assesses no Outcomes."""
+        self._step_models.set_model(step, model)
+
+    def step_model(self, step: ExperienceFactoryStep) -> StepModel | None:
+        """The Organization's Step Model for `step`, or None if none was set."""
+        return self._step_models.model(step)
+
+    def report_downstream_signal(
+        self, task_id: str, kind: DownstreamSignalKind, *, reference: str
+    ) -> None:
+        """Report a downstream signal of `kind` about the Task with id `task_id`, such as a revert
+        of its change, with a `reference` to what it is about (such as the reverting commit).
+
+        The Task must have ended at least once, or TaskNeverEndedError is raised. Reporting queues
+        the Task for the Analyst and starts the Analyst's worker for it, as ending a Task does; the
+        re-analysis revises the Task's Outcome with the signal taken into account.
+        """
+        self._analyst.report_downstream_signal(task_id, kind, reference)
+        if self._start_analyst is not None:
+            self._start_analyst(task_id)
+
+    def outcome(self, task_id: str) -> Outcome | None:
+        """The latest revision of the Outcome of the Task with id `task_id`, or None if it has
+        none: it has not been analysed, selected no Goal in force, or no model is set for the
+        Outcome step.
+
+        It holds one assessment per selected Goal in force, rating the Task positive, mixed or
+        negative for that Goal, with the model that produced it, and names the downstream signals
+        it took into account.
+        """
+        revisions = self._analyst.outcome_revisions(task_id)
+        return revisions[-1] if revisions else None
+
+    def outcome_revisions(self, task_id: str) -> list[Outcome]:
+        """Every revision of the Outcome of the Task with id `task_id`, oldest first. Each
+        completed analysis of the Task records the next revision; none is ever removed."""
+        return self._analyst.outcome_revisions(task_id)
+
+    def proposed_lessons_learned(self, task_id: str) -> list[LessonLearnedProposal]:
+        """The Lessons Learned the Analyst proposed for the Task with id `task_id`, in the order
+        proposed. Each completed analysis of the Task adds its own proposals; none is ever removed.
+
+        Each proposal names a tentative package type (product, process, tool or management), the
+        Task's selected Goals in force it serves (at least one, at the versions the Task selected),
+        the Trace spans and Evidence Pack claims it rests on (at least one), and the Task's
+        Characterization ("no Goal, no Lesson", ADR-0003). Nothing is proposed without a model set
+        for the Lesson Learned proposal step. Proposals are not in the Experience Base: they wait
+        for the Packager to admit them (ADR-0001).
+        """
+        return self._analyst.lesson_learned_proposals(task_id)
+
+    def gqm_proposals(self, task_id: str) -> list[GqmProposal]:
+        """The Questions and Metrics the Analyst proposed to the GQM plan from the Task with id
+        `task_id`, in the order proposed. Each completed analysis of the Task adds its own
+        proposals; none is ever removed.
+
+        Each proposal is one Metric for a Question in force of the Task's selected Goals in force,
+        or a new Question for one of those Goals with at least one Metric, as proposed. It carries
+        the pattern the Analyst found, the Trace spans and Evidence Pack claims it rests on (at
+        least one) and the model that proposed it. Its elements are in the GQM plan as proposed
+        and not in force until a human approves them (`approval_state`, `approve_metric`,
+        `approve_question`). Nothing is proposed without a model set for the GQM proposal step,
+        whose model is also the judge of a proposed Judged Metric (ADR-0013).
+        """
+        return self._analyst.gqm_proposals(task_id)
+
+    def claim_trace_mismatches(self, task_id: str) -> list[ClaimTraceMismatch]:
+        """The claim/Trace mismatches the Analyst recorded for the Task with id `task_id`, in the
+        order of its Evidence Pack's claims: one per claim and cited evidence item that does not
+        match the Trace, with the reasons it does not. None if none were found, or if the Task has
+        not been cross-checked.
+
+        The Trace records a command run as a tool call whose arguments hold the `command` and whose
+        result holds its `exit_code`. Each cited command is compared with its last run: a PASS or
+        FAIL claim is contradicted by its command exiting, respectively, with a code other than or
+        equal to the evidence item's expected exit code. A claim citing an evidence item the
+        Evidence Pack does not have is a mismatch whatever its status.
+        """
+        return self._analyst.claim_trace_mismatches(task_id)
 
     # Harness Adapter capabilities
 
@@ -325,11 +498,12 @@ class ExperienceBase:
 
     def apply_trace_retention(self) -> None:
         """Reduce every Trace whose Task ended longer ago than its Project's retention window to
-        the spans cited by live Lessons Learned or Packages (not Retired or Superseded), removing
-        the rest of the Trace. The Task's extracted Metrics and Evidence Pack are kept.
+        the spans cited by live Lessons Learned or Packages (not Retired or Superseded), or by
+        Lesson Learned proposals awaiting the Packager's admission, removing the rest of the Trace.
+        The Task's extracted Metrics and Evidence Pack are kept.
 
         The scheduled timer runs this periodically (ADR-0004). A reduced Trace loses a retained
-        span once no live Lesson Learned or Package cites it any more.
+        span once nothing live and no proposal awaiting admission cites it any more.
         """
         self._trace_retention.apply(self._clock())
 
@@ -427,9 +601,31 @@ class ExperienceBase:
         self._packager.run()
 
 
-def open_experience_base(path: Path | str, *, clock: Clock = utc_now) -> ExperienceBase:
+def open_experience_base(
+    path: Path | str,
+    *,
+    clock: Clock = utc_now,
+    start_analyst: StartAnalyst | None = None,
+    foundation_models: Iterable[FoundationModel] | None = None,
+) -> ExperienceBase:
     """Open (creating if needed) the Experience Base stored in the SQLite database at `path`.
 
     `clock` is where the core reads the current time, such as when a Task ends; tests pass a fake.
+    `start_analyst` starts the Analyst for a Task that has just ended; by default it starts a
+    detached worker process on this database. `foundation_models` are the adapters the Experience
+    Factory's LLM steps call, one per provider; by default the Anthropic adapter, which reads its
+    credentials from the environment only when first called (ADR-0005).
     """
-    return ExperienceBase(SqliteStore(Path(path)), clock=clock)
+    path = Path(path)
+    if start_analyst is None:
+        start_analyst = detached_analyst_worker(path)
+    if foundation_models is None:
+        from experience_factory.anthropic_adapter import AnthropicFoundationModel
+
+        foundation_models = [AnthropicFoundationModel()]
+    return ExperienceBase(
+        SqliteStore(path),
+        clock=clock,
+        start_analyst=start_analyst,
+        foundation_models=foundation_models,
+    )

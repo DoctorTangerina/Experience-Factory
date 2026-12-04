@@ -1,5 +1,7 @@
 """Experience Factory: long-term memory for LLM-based agents after Basili's Experience Factory."""
 
+from experience_factory.analyst import AnalysisFailedError, AnalystRun, ModelUsage
+from experience_factory.claim_cross_check import ClaimTraceMismatch, MismatchReason
 from experience_factory.clock import Clock
 from experience_factory.core import ExperienceBase, open_experience_base
 from experience_factory.data_packages import (
@@ -33,10 +35,24 @@ from experience_factory.evidence_packs import (
     RepositoryRevisions,
     RisksAndAssumptions,
 )
+from experience_factory.foundation_model import (
+    FoundationModel,
+    FoundationModelCapability,
+    FoundationModelError,
+    IncompleteModelOutputError,
+    InvalidModelOutputError,
+    ModelRefusalError,
+    ModelRequest,
+    ModelResponse,
+    TokenUsage,
+    UnknownProviderError,
+)
 from experience_factory.gqm import (
+    ApprovalState,
     ApprovalStateError,
     Goal,
     GoalStatement,
+    GqmElement,
     GqmPlanError,
     IncompleteJudgeError,
     Judge,
@@ -46,11 +62,23 @@ from experience_factory.gqm import (
     MissingJudgeError,
     MissingRubricError,
     Question,
+    UnknownComputationError,
     UnknownElementError,
 )
+from experience_factory.gqm_proposals import GqmProposal
 from experience_factory.harness_adapters import (
     HarnessCapabilities,
     HarnessCapability,
+)
+from experience_factory.lessons import LessonLearnedProposal
+from experience_factory.outcomes import (
+    AssessmentSource,
+    DownstreamSignal,
+    DownstreamSignalKind,
+    GoalAssessment,
+    Outcome,
+    OutcomeRating,
+    TaskNeverEndedError,
 )
 from experience_factory.packages import (
     ApplicabilityScope,
@@ -63,6 +91,11 @@ from experience_factory.packages import (
     ReplacementError,
     StateChange,
     UnknownPackageError,
+)
+from experience_factory.step_models import (
+    ExperienceFactoryStep,
+    IncompleteStepModelError,
+    StepModel,
 )
 from experience_factory.tasks import (
     ConflictingContinuationError,
@@ -86,18 +119,25 @@ from experience_factory.traces import (
 )
 
 __all__ = [
+    "AnalysisFailedError",
+    "AnalystRun",
     "ApplicabilityScope",
+    "ApprovalState",
     "ApprovalStateError",
+    "AssessmentSource",
     "AttributeValue",
     "ChangeInventory",
     "Characterization",
     "Claim",
     "ClaimStatus",
+    "ClaimTraceMismatch",
     "Clock",
     "CodingProfile",
     "ConflictingContinuationError",
     "DataPackageError",
     "DataPackageRecord",
+    "DownstreamSignal",
+    "DownstreamSignalKind",
     "DuplicateValueError",
     "ErrorEvent",
     "EvidenceItem",
@@ -105,26 +145,44 @@ __all__ = [
     "EvidencePackError",
     "EvidencePackSchemaError",
     "ExperienceBase",
+    "ExperienceFactoryStep",
+    "FoundationModel",
+    "FoundationModelCapability",
+    "FoundationModelError",
     "Goal",
+    "GoalAssessment",
     "GoalOutsideProjectError",
     "GoalStatement",
+    "GqmElement",
     "GqmPlanError",
+    "GqmProposal",
     "HarnessCapabilities",
     "HarnessCapability",
     "HygieneCheck",
     "IncompleteJudgeError",
+    "IncompleteModelOutputError",
+    "IncompleteStepModelError",
     "InvalidClaimStatusError",
+    "InvalidModelOutputError",
     "InvalidRetentionWindowError",
     "JsonValue",
     "Judge",
+    "LessonLearnedProposal",
     "Manifest",
     "Metric",
     "MetricDefinition",
     "MetricKind",
+    "MismatchReason",
     "MissingJudgeError",
     "MissingJudgeModelError",
     "MissingReasonError",
     "MissingRubricError",
+    "ModelRefusalError",
+    "ModelRequest",
+    "ModelResponse",
+    "ModelUsage",
+    "Outcome",
+    "OutcomeRating",
     "Package",
     "PackageError",
     "PackageState",
@@ -140,12 +198,15 @@ __all__ = [
     "RepositoryRevisions",
     "RisksAndAssumptions",
     "StateChange",
+    "StepModel",
     "Task",
     "TaskBoundaryError",
+    "TaskNeverEndedError",
     "TaskNotOpenError",
     "TaskStartAfterEndError",
     "TaskStartAlreadyRecordedError",
     "TaskStartNotRecordedError",
+    "TokenUsage",
     "ToolCall",
     "Trace",
     "TraceEvent",
@@ -153,8 +214,10 @@ __all__ = [
     "TraceSegment",
     "TraceSpan",
     "UnapprovedMetricError",
+    "UnknownComputationError",
     "UnknownElementError",
     "UnknownPackageError",
+    "UnknownProviderError",
     "UnknownTaskError",
     "open_experience_base",
 ]

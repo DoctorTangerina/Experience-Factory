@@ -1,4 +1,7 @@
-"""BS-004: Questions and Metrics proposed by the Analyst wait for human approval."""
+"""BS-004: proposed Questions and Metrics wait for human approval.
+
+They are proposed here through the core public API. `test_analyst_gqm_proposals` covers those the
+Analyst proposes from a finished Task."""
 
 import pytest
 
@@ -45,7 +48,7 @@ def propose_failed_calls(experience_base: ExperienceBase, question: Question) ->
     ).id
 
 
-def test_a_metric_proposed_by_the_analyst_is_not_in_force(
+def test_a_proposed_metric_is_not_in_force(
     experience_base: ExperienceBase, question: Question
 ) -> None:
     propose_failed_calls(experience_base, question)
@@ -101,7 +104,7 @@ def test_a_proposed_judged_metric_without_a_rubric_is_rejected(
         )
 
 
-def test_a_question_proposed_by_the_analyst_is_not_in_force_until_approved(
+def test_a_proposed_question_is_not_in_force_until_approved(
     experience_base: ExperienceBase, question: Question
 ) -> None:
     [goal] = experience_base.list_organization_goals()

@@ -13,6 +13,8 @@ from datetime import datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 
+from experience_factory.analyst import AnalystRun, ModelUsage, QueuedAnalysis
+from experience_factory.claim_cross_check import ClaimTraceMismatch, MismatchReason
 from experience_factory.data_packages import (
     AttributeValue,
     Characterization,
@@ -33,7 +35,17 @@ from experience_factory.gqm import (
     Question,
     UnknownElementError,
 )
+from experience_factory.gqm_proposals import GqmProposal
 from experience_factory.harness_adapters import HarnessCapability
+from experience_factory.lessons import LessonLearnedProposal
+from experience_factory.outcomes import (
+    AssessmentSource,
+    DownstreamSignal,
+    DownstreamSignalKind,
+    GoalAssessment,
+    Outcome,
+    OutcomeRating,
+)
 from experience_factory.packages import (
     ApplicabilityScope,
     Package,
@@ -42,6 +54,7 @@ from experience_factory.packages import (
     Provenance,
     StateChange,
 )
+from experience_factory.step_models import ExperienceFactoryStep, StepModel
 from experience_factory.tasks import Task
 from experience_factory.trace_retention import TaskEnd
 from experience_factory.traces import (
@@ -75,7 +88,7 @@ _APPROVED = ApprovalState.APPROVED.value
 _GOAL_COLUMNS = "id, version, purpose, issue, object, viewpoint"
 _METRIC_COLUMNS = (
     "id, version, question_id, name, definition, kind, rubric,"
-    " judge_provider, judge_model, judge_effort"
+    " judge_provider, judge_model, judge_effort, computation"
 )
 
 _TASK_COLUMNS = "id, project, work_item, state"
@@ -123,6 +136,7 @@ CREATE TABLE IF NOT EXISTS metrics (
     judge_provider   TEXT,
     judge_model      TEXT,
     judge_effort     TEXT,
+    computation      TEXT,
     state            TEXT    NOT NULL CHECK (state IN ('proposed', 'approved', 'rejected')),
     seq              INTEGER NOT NULL,
     PRIMARY KEY (id, version),
@@ -224,6 +238,143 @@ CREATE TABLE IF NOT EXISTS retained_trace_spans (
     number     INTEGER NOT NULL,
     event_json TEXT    NOT NULL,
     PRIMARY KEY (task_id, number)
+);
+
+-- The Tasks queued for the Analyst: a Task is queued, atomically, each time it ends, and leaves
+-- the queue once analysed. seq orders the queue and tells each end apart, so an analysis of an
+-- earlier end does not dequeue a later one.
+CREATE TABLE IF NOT EXISTS analysis_queue (
+    task_id TEXT    NOT NULL PRIMARY KEY REFERENCES task_boundaries (id),
+    seq     INTEGER NOT NULL
+);
+
+-- Every Analyst run, one analysis of one Task, completed or failed, with the tokens it used and
+-- what they cost per model actually used (ADR-0005). seq orders the runs.
+CREATE TABLE IF NOT EXISTS analyst_runs (
+    id        TEXT    NOT NULL PRIMARY KEY,
+    task_id   TEXT    NOT NULL REFERENCES task_boundaries (id),
+    completed INTEGER NOT NULL CHECK (completed IN (0, 1)),
+    ended_at  TEXT    NOT NULL,
+    seq       INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS analyst_run_usage (
+    run_id        TEXT    NOT NULL REFERENCES analyst_runs (id),
+    position      INTEGER NOT NULL,
+    provider      TEXT    NOT NULL,
+    model         TEXT    NOT NULL,
+    input_tokens  INTEGER NOT NULL,
+    output_tokens INTEGER NOT NULL,
+    cost_usd      REAL,
+    PRIMARY KEY (run_id, position)
+);
+
+-- The Tasks whose Evidence Pack claims the Analyst checked against the Trace, and the claim/Trace
+-- mismatches each check found, one row per claim and evidence item; reasons is a JSON list.
+CREATE TABLE IF NOT EXISTS claim_cross_checks (
+    task_id TEXT NOT NULL PRIMARY KEY REFERENCES task_boundaries (id)
+);
+
+CREATE TABLE IF NOT EXISTS claim_trace_mismatches (
+    task_id          TEXT    NOT NULL REFERENCES claim_cross_checks (task_id),
+    position         INTEGER NOT NULL,
+    claim_id         TEXT    NOT NULL,
+    evidence_id      TEXT    NOT NULL,
+    command          TEXT,
+    reasons          TEXT    NOT NULL,
+    span             TEXT,
+    traced_exit_code INTEGER,
+    PRIMARY KEY (task_id, position)
+);
+
+-- The Organization's model for each Experience Factory step that has one (ADR-0005).
+CREATE TABLE IF NOT EXISTS step_models (
+    step     TEXT NOT NULL PRIMARY KEY,
+    provider TEXT NOT NULL,
+    model    TEXT NOT NULL,
+    effort   TEXT NOT NULL
+);
+
+-- Downstream signals about Tasks that have ended, such as a revert, in the order reported.
+CREATE TABLE IF NOT EXISTS downstream_signals (
+    task_id     TEXT    NOT NULL REFERENCES task_boundaries (id),
+    kind        TEXT    NOT NULL CHECK (kind IN ('revert')),
+    reference   TEXT    NOT NULL,
+    reported_at TEXT    NOT NULL,
+    seq         INTEGER NOT NULL
+);
+
+-- Every revision of each Task's Outcome, numbered from 1, with one assessment per Goal. Signals
+-- are only ever added, so signals_considered (how many of the Task's first signals the revision
+-- took into account) names them; evidence is a JSON list.
+CREATE TABLE IF NOT EXISTS outcome_revisions (
+    task_id            TEXT    NOT NULL REFERENCES task_boundaries (id),
+    revision           INTEGER NOT NULL CHECK (revision >= 1),
+    assessed_at        TEXT    NOT NULL,
+    signals_considered INTEGER NOT NULL CHECK (signals_considered >= 0),
+    PRIMARY KEY (task_id, revision)
+);
+
+CREATE TABLE IF NOT EXISTS outcome_assessments (
+    task_id      TEXT    NOT NULL,
+    revision     INTEGER NOT NULL,
+    position     INTEGER NOT NULL,
+    goal_id      TEXT    NOT NULL,
+    goal_version INTEGER NOT NULL,
+    rating       TEXT    NOT NULL CHECK (rating IN ('positive', 'mixed', 'negative')),
+    reasoning    TEXT    NOT NULL,
+    evidence     TEXT    NOT NULL,
+    source       TEXT    NOT NULL CHECK (source IN ('inferred')),
+    model        TEXT    NOT NULL,
+    PRIMARY KEY (task_id, revision, position),
+    FOREIGN KEY (task_id, revision) REFERENCES outcome_revisions (task_id, revision),
+    FOREIGN KEY (goal_id, goal_version) REFERENCES goals (id, version)
+);
+
+-- The Lessons Learned the Analyst proposed, in the order proposed, each with the Goals it serves
+-- at the versions the Task selected. Its Characterization is the Task's, in task_starts. Rows are
+-- never deleted; evidence is a JSON list.
+CREATE TABLE IF NOT EXISTS lesson_proposals (
+    id           TEXT    NOT NULL PRIMARY KEY,
+    task_id      TEXT    NOT NULL REFERENCES task_starts (task_id),
+    statement    TEXT    NOT NULL,
+    package_type TEXT    NOT NULL
+        CHECK (package_type IN ('product', 'process', 'tool', 'management')),
+    evidence     TEXT    NOT NULL,
+    model        TEXT    NOT NULL,
+    proposed_at  TEXT    NOT NULL,
+    seq          INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS lesson_proposal_goals (
+    proposal_id  TEXT    NOT NULL REFERENCES lesson_proposals (id),
+    position     INTEGER NOT NULL,
+    goal_id      TEXT    NOT NULL,
+    goal_version INTEGER NOT NULL,
+    PRIMARY KEY (proposal_id, position),
+    FOREIGN KEY (goal_id, goal_version) REFERENCES goals (id, version)
+);
+
+-- The Questions and Metrics the Analyst proposed to the GQM plan, in the order proposed (ADR-0013).
+-- A proposal is a new Question (question_id) with its Metrics, or one Metric for a Question in
+-- force (question_id NULL); its elements are in questions and metrics at version 1, where their
+-- approval state lives. Rows are never deleted; evidence is a JSON list.
+CREATE TABLE IF NOT EXISTS gqm_proposals (
+    id          TEXT    NOT NULL PRIMARY KEY,
+    task_id     TEXT    NOT NULL REFERENCES task_starts (task_id),
+    question_id TEXT,
+    rationale   TEXT    NOT NULL,
+    evidence    TEXT    NOT NULL,
+    model       TEXT    NOT NULL,
+    proposed_at TEXT    NOT NULL,
+    seq         INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS gqm_proposal_metrics (
+    proposal_id TEXT    NOT NULL REFERENCES gqm_proposals (id),
+    position    INTEGER NOT NULL,
+    metric_id   TEXT    NOT NULL,
+    PRIMARY KEY (proposal_id, position)
 );
 
 -- Each Task's Evidence Pack, as submitted by its Harness Adapter: at most one per Task.
@@ -359,23 +510,26 @@ class SqliteStore:
         return goal
 
     def add_question(self, goal_id: str, *, text: str, state: ApprovalState) -> Question:
+        question = Question(id=uuid.uuid4().hex, version=1, goal_id=goal_id, text=text)
         with self._conn:
-            goal_version = self._latest_version(GqmElement.GOAL, goal_id)
-            question = Question(id=uuid.uuid4().hex, version=1, goal_id=goal_id, text=text)
-            self._conn.execute(
-                "INSERT INTO questions (id, version, goal_id, goal_version, text, state, seq)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (
-                    question.id,
-                    question.version,
-                    goal_id,
-                    goal_version,
-                    question.text,
-                    state.value,
-                    self._next_seq("questions"),
-                ),
-            )
+            self._insert_question(question, state)
         return question
+
+    def _insert_question(self, question: Question, state: ApprovalState) -> None:
+        """Store a new Question under its Goal's latest version. Call inside a transaction."""
+        self._conn.execute(
+            "INSERT INTO questions (id, version, goal_id, goal_version, text, state, seq)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                question.id,
+                question.version,
+                question.goal_id,
+                self._latest_version(GqmElement.GOAL, question.goal_id),
+                question.text,
+                state.value,
+                self._next_seq("questions"),
+            ),
+        )
 
     def add_question_version(self, question_id: str, text: str) -> Question:
         with self._conn:
@@ -445,7 +599,7 @@ class SqliteStore:
         definition = metric.definition
         self._conn.execute(
             f"INSERT INTO metrics ({_METRIC_COLUMNS}, question_version, state, seq)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 metric.id,
                 metric.version,
@@ -455,6 +609,7 @@ class SqliteStore:
                 definition.kind.value,
                 definition.rubric,
                 *definition.judge_parts(),
+                definition.computation,
                 question_version,
                 state.value,
                 seq,
@@ -486,6 +641,20 @@ class SqliteStore:
 
     def list_project_goals_in_force(self, project: str) -> list[Goal]:
         return self._goals_in_force("level = ? AND project = ?", _GoalLevel.PROJECT.value, project)
+
+    def list_question_texts(self, goal_id: str) -> list[str]:
+        rows = self._conn.execute(
+            "SELECT text FROM questions q WHERE goal_id = ?"
+            " AND version = (SELECT MAX(version) FROM questions WHERE id = q.id) ORDER BY seq",
+            (goal_id,),
+        ).fetchall()
+        return [row["text"] for row in rows]
+
+    def list_metric_names(self, question_id: str) -> list[str]:
+        rows = self._conn.execute(
+            "SELECT DISTINCT name FROM metrics WHERE question_id = ? ORDER BY seq", (question_id,)
+        ).fetchall()
+        return [row["name"] for row in rows]
 
     def list_metrics_in_force(self, question_id: str) -> list[Metric]:
         question_version = self._latest_version(GqmElement.QUESTION, question_id)
@@ -551,6 +720,15 @@ class SqliteStore:
             (goal_id, version),
         ).fetchone()
         return _goal_from(row)
+
+    def _question(self, question_id: str, version: int) -> Question:
+        row = self._conn.execute(
+            "SELECT id, version, goal_id, text FROM questions WHERE id = ? AND version = ?",
+            (question_id, version),
+        ).fetchone()
+        return Question(
+            id=row["id"], version=row["version"], goal_id=row["goal_id"], text=row["text"]
+        )
 
     def _metric(self, metric_id: str, version: int) -> Metric:
         row = self._conn.execute(
@@ -637,11 +815,22 @@ class SqliteStore:
                 ),
             )
 
-    def list_data_package_records(self) -> list[DataPackageRecord]:
+    def has_metric_value(self, task_id: str, metric_id: str, metric_version: int) -> bool:
+        return self._exists(
+            "SELECT 1 FROM metric_values"
+            " WHERE task_id = ? AND metric_id = ? AND metric_version = ?",
+            task_id,
+            metric_id,
+            metric_version,
+        )
+
+    def list_data_package_records(self, task_id: str | None) -> list[DataPackageRecord]:
         rows = self._conn.execute(
             "SELECT v.task_id, v.metric_id, v.metric_version, v.value, v.judged_by_model,"
             " t.schema_version, t.characterization_json, t.holdout"
-            " FROM metric_values v JOIN task_starts t ON t.task_id = v.task_id ORDER BY v.seq"
+            " FROM metric_values v JOIN task_starts t ON t.task_id = v.task_id"
+            " WHERE ? IS NULL OR v.task_id = ? ORDER BY v.seq",
+            (task_id, task_id),
         ).fetchall()
         return [
             DataPackageRecord(
@@ -649,10 +838,7 @@ class SqliteStore:
                 metric=self._metric(row["metric_id"], row["metric_version"]),
                 value=row["value"],
                 judged_by_model=row["judged_by_model"],
-                characterization=Characterization(
-                    schema_version=row["schema_version"],
-                    attributes=_attributes_from_json(row["characterization_json"]),
-                ),
+                characterization=_characterization_from(row),
                 goals=self._goals_of_task(row["task_id"]),
                 holdout=bool(row["holdout"]),
             )
@@ -717,7 +903,395 @@ class SqliteStore:
                     " ON CONFLICT (task_id) DO UPDATE SET ended_at = excluded.ended_at",
                     (task_id, ended_at.isoformat()),
                 )
+                self._conn.execute(
+                    "INSERT INTO analysis_queue (task_id, seq) VALUES (?, ?)"
+                    " ON CONFLICT (task_id) DO UPDATE SET seq = excluded.seq",
+                    (task_id, self._next_seq("analysis_queue")),
+                )
         return changed > 0
+
+    # The analysis queue
+
+    def queued_for_analysis(self) -> list[QueuedAnalysis]:
+        rows = self._conn.execute("SELECT task_id, seq FROM analysis_queue ORDER BY seq").fetchall()
+        return [QueuedAnalysis(task_id=row["task_id"], ticket=row["seq"]) for row in rows]
+
+    def remove_from_analysis_queue(self, queued: QueuedAnalysis) -> None:
+        with self._conn:
+            self._conn.execute(
+                "DELETE FROM analysis_queue WHERE task_id = ? AND seq = ?",
+                (queued.task_id, queued.ticket),
+            )
+
+    def selected_goals(self, task_id: str) -> list[Goal]:
+        return list(self._goals_of_task(task_id))
+
+    def add_analyst_run(self, run: AnalystRun) -> None:
+        run_id = str(uuid.uuid4())
+        with self._conn:
+            self._conn.execute(
+                "INSERT INTO analyst_runs (id, task_id, completed, ended_at, seq)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (
+                    run_id,
+                    run.task_id,
+                    int(run.completed),
+                    run.ended_at.isoformat(),
+                    self._next_seq("analyst_runs"),
+                ),
+            )
+            self._conn.executemany(
+                "INSERT INTO analyst_run_usage (run_id, position, provider, model, input_tokens,"
+                " output_tokens, cost_usd) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (
+                        run_id,
+                        position,
+                        usage.provider,
+                        usage.model,
+                        usage.input_tokens,
+                        usage.output_tokens,
+                        usage.cost_usd,
+                    )
+                    for position, usage in enumerate(run.usage)
+                ],
+            )
+
+    def analyst_runs(self) -> list[AnalystRun]:
+        runs = self._conn.execute(
+            "SELECT id, task_id, completed, ended_at FROM analyst_runs ORDER BY seq"
+        ).fetchall()
+        return [
+            AnalystRun(
+                task_id=run["task_id"],
+                completed=bool(run["completed"]),
+                ended_at=datetime.fromisoformat(run["ended_at"]),
+                usage=tuple(
+                    ModelUsage(
+                        provider=usage["provider"],
+                        model=usage["model"],
+                        input_tokens=usage["input_tokens"],
+                        output_tokens=usage["output_tokens"],
+                        cost_usd=usage["cost_usd"],
+                    )
+                    for usage in self._conn.execute(
+                        "SELECT provider, model, input_tokens, output_tokens, cost_usd"
+                        " FROM analyst_run_usage WHERE run_id = ? ORDER BY position",
+                        (run["id"],),
+                    )
+                ),
+            )
+            for run in runs
+        ]
+
+    # Experience Factory step models
+
+    def put_step_model(self, step: ExperienceFactoryStep, model: StepModel) -> None:
+        with self._conn:
+            self._conn.execute(
+                "INSERT INTO step_models (step, provider, model, effort) VALUES (?, ?, ?, ?)"
+                " ON CONFLICT (step) DO UPDATE SET provider = excluded.provider,"
+                " model = excluded.model, effort = excluded.effort",
+                (step.value, model.provider, model.model, model.effort),
+            )
+
+    def step_model(self, step: ExperienceFactoryStep) -> StepModel | None:
+        row = self._conn.execute(
+            "SELECT provider, model, effort FROM step_models WHERE step = ?", (step.value,)
+        ).fetchone()
+        if row is None:
+            return None
+        return StepModel(provider=row["provider"], model=row["model"], effort=row["effort"])
+
+    # Downstream signals and Outcomes
+
+    def add_downstream_signal(self, task_id: str, signal: DownstreamSignal) -> bool:
+        with self._conn:
+            added = self._conn.execute(
+                "INSERT INTO downstream_signals (task_id, kind, reference, reported_at, seq)"
+                " SELECT task_id, ?, ?, ?, ? FROM task_ends WHERE task_id = ?",
+                (
+                    signal.kind.value,
+                    signal.reference,
+                    signal.reported_at.isoformat(),
+                    self._next_seq("downstream_signals"),
+                    task_id,
+                ),
+            ).rowcount
+            if added:
+                self._conn.execute(
+                    "INSERT INTO analysis_queue (task_id, seq) VALUES (?, ?)"
+                    " ON CONFLICT (task_id) DO UPDATE SET seq = excluded.seq",
+                    (task_id, self._next_seq("analysis_queue")),
+                )
+        return added > 0
+
+    def downstream_signals(self, task_id: str) -> list[DownstreamSignal]:
+        rows = self._conn.execute(
+            "SELECT kind, reference, reported_at FROM downstream_signals WHERE task_id = ?"
+            " ORDER BY seq",
+            (task_id,),
+        ).fetchall()
+        return [
+            DownstreamSignal(
+                kind=DownstreamSignalKind(row["kind"]),
+                reference=row["reference"],
+                reported_at=datetime.fromisoformat(row["reported_at"]),
+            )
+            for row in rows
+        ]
+
+    def add_analysis_findings(
+        self,
+        task_id: str,
+        *,
+        recorded_at: datetime,
+        assessments: Sequence[GoalAssessment] | None,
+        signals_considered: int,
+        lessons: Sequence[LessonLearnedProposal],
+        gqm_proposals: Sequence[GqmProposal],
+    ) -> None:
+        with self._conn:
+            if assessments is not None:
+                self._insert_outcome_revision(task_id, recorded_at, assessments, signals_considered)
+            for lesson in lessons:
+                self._insert_lesson_proposal(lesson)
+            for proposal in gqm_proposals:
+                self._insert_gqm_proposal(proposal)
+
+    def _insert_gqm_proposal(self, proposal: GqmProposal) -> None:
+        proposal_id = str(uuid.uuid4())
+        if proposal.question is not None:
+            self._insert_question(proposal.question, ApprovalState.PROPOSED)
+        for metric in proposal.metrics:
+            self._insert_metric(metric, ApprovalState.PROPOSED, self._next_seq("metrics"))
+        self._conn.execute(
+            "INSERT INTO gqm_proposals (id, task_id, question_id, rationale, evidence, model,"
+            " proposed_at, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                proposal_id,
+                proposal.task_id,
+                None if proposal.question is None else proposal.question.id,
+                proposal.rationale,
+                json.dumps(list(proposal.evidence), ensure_ascii=False),
+                proposal.model,
+                proposal.proposed_at.isoformat(),
+                self._next_seq("gqm_proposals"),
+            ),
+        )
+        self._conn.executemany(
+            "INSERT INTO gqm_proposal_metrics (proposal_id, position, metric_id) VALUES (?, ?, ?)",
+            [
+                (proposal_id, position, metric.id)
+                for position, metric in enumerate(proposal.metrics)
+            ],
+        )
+
+    def gqm_proposals(self, task_id: str) -> list[GqmProposal]:
+        rows = self._conn.execute(
+            "SELECT id, task_id, question_id, rationale, evidence, model, proposed_at"
+            " FROM gqm_proposals WHERE task_id = ? ORDER BY seq",
+            (task_id,),
+        ).fetchall()
+        return [
+            GqmProposal(
+                task_id=row["task_id"],
+                question=None
+                if row["question_id"] is None
+                else self._question(row["question_id"], 1),
+                metrics=tuple(
+                    self._metric(metric["metric_id"], 1)
+                    for metric in self._conn.execute(
+                        "SELECT metric_id FROM gqm_proposal_metrics"
+                        " WHERE proposal_id = ? ORDER BY position",
+                        (row["id"],),
+                    )
+                ),
+                rationale=row["rationale"],
+                evidence=tuple(json.loads(row["evidence"])),
+                model=row["model"],
+                proposed_at=datetime.fromisoformat(row["proposed_at"]),
+            )
+            for row in rows
+        ]
+
+    def _insert_lesson_proposal(self, lesson: LessonLearnedProposal) -> None:
+        proposal_id = str(uuid.uuid4())
+        self._conn.execute(
+            "INSERT INTO lesson_proposals (id, task_id, statement, package_type, evidence, model,"
+            " proposed_at, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                proposal_id,
+                lesson.task_id,
+                lesson.statement,
+                lesson.package_type.value,
+                json.dumps(list(lesson.evidence), ensure_ascii=False),
+                lesson.model,
+                lesson.proposed_at.isoformat(),
+                self._next_seq("lesson_proposals"),
+            ),
+        )
+        self._conn.executemany(
+            "INSERT INTO lesson_proposal_goals (proposal_id, position, goal_id, goal_version)"
+            " VALUES (?, ?, ?, ?)",
+            [
+                (proposal_id, position, goal.id, goal.version)
+                for position, goal in enumerate(lesson.goals)
+            ],
+        )
+
+    def lesson_learned_proposals(self, task_id: str | None) -> list[LessonLearnedProposal]:
+        rows = self._conn.execute(
+            "SELECT p.id, p.task_id, p.statement, p.package_type, p.evidence, p.model,"
+            " p.proposed_at, t.schema_version, t.characterization_json"
+            " FROM lesson_proposals p JOIN task_starts t ON t.task_id = p.task_id"
+            " WHERE ? IS NULL OR p.task_id = ? ORDER BY p.seq",
+            (task_id, task_id),
+        ).fetchall()
+        return [
+            LessonLearnedProposal(
+                task_id=row["task_id"],
+                statement=row["statement"],
+                package_type=PackageType(row["package_type"]),
+                goals=tuple(
+                    self._goal(goal["goal_id"], goal["goal_version"])
+                    for goal in self._conn.execute(
+                        "SELECT goal_id, goal_version FROM lesson_proposal_goals"
+                        " WHERE proposal_id = ? ORDER BY position",
+                        (row["id"],),
+                    )
+                ),
+                evidence=tuple(json.loads(row["evidence"])),
+                characterization=_characterization_from(row),
+                model=row["model"],
+                proposed_at=datetime.fromisoformat(row["proposed_at"]),
+            )
+            for row in rows
+        ]
+
+    def task_characterization(self, task_id: str) -> Characterization | None:
+        row = self._conn.execute(
+            "SELECT schema_version, characterization_json FROM task_starts WHERE task_id = ?",
+            (task_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        return _characterization_from(row)
+
+    def _insert_outcome_revision(
+        self,
+        task_id: str,
+        assessed_at: datetime,
+        assessments: Sequence[GoalAssessment],
+        signals_considered: int,
+    ) -> None:
+        revision = self._conn.execute(
+            "SELECT coalesce(max(revision), 0) + 1 FROM outcome_revisions WHERE task_id = ?",
+            (task_id,),
+        ).fetchone()[0]
+        self._conn.execute(
+            "INSERT INTO outcome_revisions (task_id, revision, assessed_at,"
+            " signals_considered) VALUES (?, ?, ?, ?)",
+            (task_id, revision, assessed_at.isoformat(), signals_considered),
+        )
+        self._conn.executemany(
+            "INSERT INTO outcome_assessments (task_id, revision, position, goal_id,"
+            " goal_version, rating, reasoning, evidence, source, model)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                (
+                    task_id,
+                    revision,
+                    position,
+                    assessment.goal_id,
+                    assessment.goal_version,
+                    assessment.rating.value,
+                    assessment.reasoning,
+                    json.dumps(list(assessment.evidence), ensure_ascii=False),
+                    assessment.source.value,
+                    assessment.model,
+                )
+                for position, assessment in enumerate(assessments)
+            ],
+        )
+
+    def outcome_revisions(self, task_id: str) -> list[Outcome]:
+        signals = self.downstream_signals(task_id)
+        revisions = self._conn.execute(
+            "SELECT revision, assessed_at, signals_considered FROM outcome_revisions"
+            " WHERE task_id = ? ORDER BY revision",
+            (task_id,),
+        ).fetchall()
+        return [
+            Outcome(
+                task_id=task_id,
+                revision=revision["revision"],
+                assessed_at=datetime.fromisoformat(revision["assessed_at"]),
+                assessments=tuple(
+                    GoalAssessment(
+                        goal_id=row["goal_id"],
+                        goal_version=row["goal_version"],
+                        rating=OutcomeRating(row["rating"]),
+                        reasoning=row["reasoning"],
+                        evidence=tuple(json.loads(row["evidence"])),
+                        source=AssessmentSource(row["source"]),
+                        model=row["model"],
+                    )
+                    for row in self._conn.execute(
+                        "SELECT goal_id, goal_version, rating, reasoning, evidence, source, model"
+                        " FROM outcome_assessments WHERE task_id = ? AND revision = ?"
+                        " ORDER BY position",
+                        (task_id, revision["revision"]),
+                    )
+                ),
+                downstream_signals=tuple(signals[: revision["signals_considered"]]),
+            )
+            for revision in revisions
+        ]
+
+    # The claim/Trace cross-check
+
+    def add_claim_cross_check(self, task_id: str, mismatches: Sequence[ClaimTraceMismatch]) -> None:
+        with self._conn:
+            self._conn.execute("INSERT INTO claim_cross_checks (task_id) VALUES (?)", (task_id,))
+            self._conn.executemany(
+                "INSERT INTO claim_trace_mismatches (task_id, position, claim_id, evidence_id,"
+                " command, reasons, span, traced_exit_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (
+                        task_id,
+                        position,
+                        mismatch.claim_id,
+                        mismatch.evidence_id,
+                        mismatch.command,
+                        json.dumps([reason.value for reason in mismatch.reasons]),
+                        mismatch.span,
+                        mismatch.traced_exit_code,
+                    )
+                    for position, mismatch in enumerate(mismatches)
+                ],
+            )
+
+    def has_claim_cross_check(self, task_id: str) -> bool:
+        return self._exists("SELECT 1 FROM claim_cross_checks WHERE task_id = ?", task_id)
+
+    def claim_trace_mismatches(self, task_id: str) -> list[ClaimTraceMismatch]:
+        rows = self._conn.execute(
+            "SELECT claim_id, evidence_id, command, reasons, span, traced_exit_code"
+            " FROM claim_trace_mismatches WHERE task_id = ? ORDER BY position",
+            (task_id,),
+        ).fetchall()
+        return [
+            ClaimTraceMismatch(
+                claim_id=row["claim_id"],
+                evidence_id=row["evidence_id"],
+                command=row["command"],
+                reasons=tuple(MismatchReason(reason) for reason in json.loads(row["reasons"])),
+                span=row["span"],
+                traced_exit_code=row["traced_exit_code"],
+            )
+            for row in rows
+        ]
 
     def find_task(self, task_id: str) -> Task | None:
         row = self._conn.execute(
@@ -1004,6 +1578,13 @@ def _attributes_from_json(text: str) -> dict[str, AttributeValue]:
     }
 
 
+def _characterization_from(row: sqlite3.Row) -> Characterization:
+    return Characterization(
+        schema_version=row["schema_version"],
+        attributes=_attributes_from_json(row["characterization_json"]),
+    )
+
+
 def _goal_from(row: sqlite3.Row, questions: tuple[Question, ...] = ()) -> Goal:
     return Goal(
         id=row["id"],
@@ -1032,6 +1613,10 @@ def _metric_from(row: sqlite3.Row) -> Metric:
         question_id=row["question_id"],
         name=row["name"],
         definition=MetricDefinition(
-            text=row["definition"], kind=MetricKind(row["kind"]), rubric=row["rubric"], judge=judge
+            text=row["definition"],
+            kind=MetricKind(row["kind"]),
+            rubric=row["rubric"],
+            judge=judge,
+            computation=row["computation"],
         ),
     )

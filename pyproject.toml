@@ -5,6 +5,8 @@ description = "Long-term memory for LLM-based agents, modelled on Basili's Exper
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
+    "anthropic>=2.14.0",
+    "jsonschema>=4.26.0",
     "pyarrow>=26.0.1",
 ]
 
@@ -17,6 +19,7 @@ dev = [
     "pyright>=1.1.400",
     "pytest>=8.3",
     "ruff>=0.11",
+    "types-jsonschema>=4.26.0.20261006",
 ]
 
 [build-system]
@@ -27,6 +30,9 @@ build-backend = "uv_build"
 testpaths = ["tests"]
 addopts = ["--import-mode=importlib"]
 pythonpath = ["."]
+markers = [
+    "detached_worker: let ending a Task start the real detached Analyst worker process",
+]
 
 [tool.ruff]
 line-length = 100

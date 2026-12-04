@@ -12,6 +12,8 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from datetime import datetime, timedelta
 
+    from experience_factory.analyst import AnalystRun, QueuedAnalysis
+    from experience_factory.claim_cross_check import ClaimTraceMismatch
     from experience_factory.data_packages import Characterization, DataPackageRecord
     from experience_factory.evidence_packs import EvidencePack
     from experience_factory.gqm import (
@@ -23,8 +25,16 @@ if TYPE_CHECKING:
         MetricDefinition,
         Question,
     )
+    from experience_factory.gqm_proposals import GqmProposal
     from experience_factory.harness_adapters import HarnessCapability
+    from experience_factory.lessons import LessonLearnedProposal
+    from experience_factory.outcomes import (
+        DownstreamSignal,
+        GoalAssessment,
+        Outcome,
+    )
     from experience_factory.packages import Package, PackageState, StateChange
+    from experience_factory.step_models import ExperienceFactoryStep, StepModel
     from experience_factory.tasks import Task
     from experience_factory.trace_retention import TaskEnd
     from experience_factory.traces import RetainedSpans, TraceEvent, TraceSegment
@@ -80,6 +90,16 @@ class GqmStore(Protocol):
         its latest version and in the order added."""
         ...
 
+    def list_question_texts(self, goal_id: str) -> list[str]:
+        """The texts of every Question of the Goal with id `goal_id`, at their latest versions, in
+        any approval state."""
+        ...
+
+    def list_metric_names(self, question_id: str) -> list[str]:
+        """The names of every Metric of the Question with id `question_id`, in any approval
+        state."""
+        ...
+
     def list_metrics_in_force(self, question_id: str) -> list[Metric]:
         """The Question's approved Metrics (latest versions) in the order added, or none unless
         the Question and its Goal are approved."""
@@ -129,8 +149,13 @@ class DataPackageStore(Protocol):
         judged_by_model: str | None,
     ) -> None: ...
 
-    def list_data_package_records(self) -> list[DataPackageRecord]:
-        """Every recorded Metric value with its context, in the order recorded."""
+    def has_metric_value(self, task_id: str, metric_id: str, metric_version: int) -> bool:
+        """Whether the Task has a value recorded for this Metric version."""
+        ...
+
+    def list_data_package_records(self, task_id: str | None) -> list[DataPackageRecord]:
+        """The recorded Metric values of the Task with id `task_id`, or of every Task if None, with
+        their context, in the order recorded."""
         ...
 
 
@@ -156,11 +181,108 @@ class TaskStore(Protocol):
 
     def end_task(self, task_id: str, *, ended_at: datetime) -> bool:
         """End the Task with id `task_id` at `ended_at` if it is open, replacing the time it last
-        ended if it was reopened; say if it was open."""
+        ended if it was reopened, and queue it for the Analyst, atomically; say if it was open."""
         ...
 
     def find_task(self, task_id: str) -> Task | None:
         """The Task with id `task_id`, or None if there is none."""
+        ...
+
+
+class StepModelStore(Protocol):
+    def put_step_model(self, step: ExperienceFactoryStep, model: StepModel) -> None:
+        """Store `model` as the Organization's model for `step`, replacing any earlier one."""
+        ...
+
+    def step_model(self, step: ExperienceFactoryStep) -> StepModel | None:
+        """The Organization's model for `step`, or None if none was set."""
+        ...
+
+
+class OutcomeStore(Protocol):
+    def add_downstream_signal(self, task_id: str, signal: DownstreamSignal) -> bool:
+        """Store `signal` after the Task's earlier signals and queue the Task for the Analyst,
+        atomically, if the Task has ever ended; say if it had."""
+        ...
+
+    def downstream_signals(self, task_id: str) -> list[DownstreamSignal]:
+        """The Task's downstream signals, in the order stored."""
+        ...
+
+    def outcome_revisions(self, task_id: str) -> list[Outcome]:
+        """The Task's stored Outcome revisions, oldest first; none if it has none."""
+        ...
+
+
+class LessonProposalStore(Protocol):
+    def lesson_learned_proposals(self, task_id: str | None) -> list[LessonLearnedProposal]:
+        """The stored Lesson Learned proposals of the Task with id `task_id`, or of every Task if
+        None, in the order stored."""
+        ...
+
+
+class GqmProposalStore(Protocol):
+    def gqm_proposals(self, task_id: str) -> list[GqmProposal]:
+        """The stored GQM proposals of the Task with id `task_id`, in the order stored, each with
+        its Question and Metrics as proposed."""
+        ...
+
+
+class AnalysisStore(OutcomeStore, LessonProposalStore, GqmProposalStore, Protocol):
+    def add_analysis_findings(
+        self,
+        task_id: str,
+        *,
+        recorded_at: datetime,
+        assessments: Sequence[GoalAssessment] | None,
+        signals_considered: int,
+        lessons: Sequence[LessonLearnedProposal],
+        gqm_proposals: Sequence[GqmProposal],
+    ) -> None:
+        """Store what one analysis of the Task found last, all at once: the Task's next Outcome
+        revision, holding `assessments` in order and taking into account the Task's first
+        `signals_considered` downstream signals (no revision if `assessments` is None), the
+        Lesson Learned proposals `lessons` after the Task's earlier ones, and the GQM proposals
+        `gqm_proposals` after the Task's earlier ones, their Questions and Metrics entering the GQM
+        plan as proposed."""
+        ...
+
+    def task_characterization(self, task_id: str) -> Characterization | None:
+        """The Characterization the Task's start recorded, or None if it has no start."""
+        ...
+
+    def queued_for_analysis(self) -> list[QueuedAnalysis]:
+        """The Tasks queued for the Analyst, in the order they were last queued."""
+        ...
+
+    def remove_from_analysis_queue(self, queued: QueuedAnalysis) -> None:
+        """Take the Task out of the analysis queue, unless it was queued again since `queued`."""
+        ...
+
+    def selected_goals(self, task_id: str) -> list[Goal]:
+        """The Goals the Task's start selected, at the versions it selected and without their
+        Questions, in order; none if it has no start."""
+        ...
+
+    def add_analyst_run(self, run: AnalystRun) -> None:
+        """Store `run` after every Analyst run stored before it."""
+        ...
+
+    def analyst_runs(self) -> list[AnalystRun]:
+        """Every stored Analyst run, in the order stored."""
+        ...
+
+    def add_claim_cross_check(self, task_id: str, mismatches: Sequence[ClaimTraceMismatch]) -> None:
+        """Store the claim/Trace cross-check of the Task, the mismatches it found in order, all at
+        once. A Task is cross-checked at most once."""
+        ...
+
+    def has_claim_cross_check(self, task_id: str) -> bool:
+        """Whether a claim/Trace cross-check of the Task is stored."""
+        ...
+
+    def claim_trace_mismatches(self, task_id: str) -> list[ClaimTraceMismatch]:
+        """The mismatches the Task's stored cross-check found, in order; none if it has none."""
         ...
 
 
@@ -254,6 +376,8 @@ class Store(
     GqmStore,
     DataPackageStore,
     TaskStore,
+    StepModelStore,
+    AnalysisStore,
     HarnessAdapterStore,
     TraceStore,
     TraceRetentionStore,
