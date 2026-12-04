@@ -6,7 +6,7 @@ into it. Tests that need Packages in some state before a Packager run arrange th
 `ArrangeableExperienceBase`, which exists only here.
 """
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -21,6 +21,7 @@ from experience_factory import (
     Goal,
     HarnessCapability,
     JsonValue,
+    ModelRefusalError,
     ModelRequest,
     ModelResponse,
     Package,
@@ -210,11 +211,13 @@ class FakeFoundationModel:
 
     Every request gets `answer`, or `outcome_answer` if its output schema asks for a rating (an
     Outcome assessment), or `lesson_answer` if it asks for lessons (a Lesson Learned proposal), or
-    `gqm_answer` if it asks for Questions (a GQM proposal),
+    `gqm_answer` if it asks for Questions (a GQM proposal), or `comparison_answer` if it asks which
+    Lessons Learned say the same, or `contradiction_answer` if it asks what contradicts a lesson,
     from the model the request names unless `served_by` names another (as a provider's refusal
     fallback would), using `input_tokens` and `output_tokens`. It prices usage at
     $1 per million input tokens and $2 per million output tokens, except for a model named
-    "fake-unpriced", which it cannot price.
+    "fake-unpriced", which it cannot price. It refuses a request whose input holds the text
+    `refuses`, and calls `while_answering` during every request.
     """
 
     provider = FAKE_PROVIDER
@@ -229,11 +232,18 @@ class FakeFoundationModel:
         }
         self.lesson_answer: dict[str, JsonValue] = {"lessons": []}
         self.gqm_answer: dict[str, JsonValue] = {"metrics": [], "questions": []}
+        self.comparison_answer: dict[str, JsonValue] = {"groups": [], "repeats": []}
+        self.contradiction_answer: dict[str, JsonValue] = {"reasoning": "", "contradicted_by": []}
+        self.refuses: str | None = None
+        self.while_answering: Callable[[], object] = lambda: None
         self.served_by: str | None = None
         self.input_tokens = 500
         self.output_tokens = 50
 
     def complete(self, request: ModelRequest) -> ModelResponse:
+        self.while_answering()
+        if self.refuses is not None and self.refuses in request.input:
+            raise ModelRefusalError("refused, as the test asked")
         properties = request.output_schema.get("properties")
         asks_for = properties if isinstance(properties, dict) else {}
         if "rating" in asks_for:
@@ -242,6 +252,10 @@ class FakeFoundationModel:
             output = self.lesson_answer
         elif "questions" in asks_for:
             output = self.gqm_answer
+        elif "groups" in asks_for:
+            output = self.comparison_answer
+        elif "contradicted_by" in asks_for:
+            output = self.contradiction_answer
         else:
             output = self.answer
         return ModelResponse(

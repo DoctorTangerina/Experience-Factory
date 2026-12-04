@@ -61,6 +61,12 @@ A consequence the spec #3 code review found (#78): because a re-analysis keeps t
 
 **Blocks:** Analyst handling of reopened Tasks (Analyst spec, #3); recording a Metric value per analysis (GQM plan and Data Packages spec, #1).
 
+## Independence of a recurring lesson
+
+Found in #24 (BS-001 Unresolved behavior). A lesson is promoted when it was extracted "independently" from enough Tasks, and the Packager counts distinct Tasks. Once the Advisor delivers Lessons Learned, a Task whose Project Agent was given a lesson and followed it can lead the Analyst to propose that lesson again. Options: leave such a Task out of the count, using the usage records (#32), or count it.
+
+**Blocks:** delivering Lessons Learned to Project Agents (#28) while promotion is on.
+
 ## Outcome: human judgment and other downstream signals
 
 Carried over from #20 (BS-003 Unresolved behavior). ADR-0011 settles how the Analyst infers and revises a Task's Outcome per Goal, and the core takes a revert as a downstream signal through `report_downstream_signal`. Still undecided:
@@ -79,6 +85,8 @@ A Task's start selects only Project Goals (#9), and the Analyst answers the Ques
 
 Found in #17. `SqliteStore` keeps its connection in transaction mode (`autocommit=False`), so Python keeps a transaction open even after a commit. Once an `ExperienceBase` has read from the database, it keeps reading that same snapshot until its next write, and never sees what other processes have written since. If another process has written in the meantime, that next write fails with "database is locked", and only the one after it succeeds (found in #23). Each short-lived CLI invocation or hook is unaffected. A long-lived process is not: the detached-worker test in #17 had to poll through fresh connections to see the worker's result. Options raised so far: end the read transaction after every public operation; open the connection in autocommit mode and wrap only writes in explicit transactions; or open a connection per operation.
 
+The Packager's model calls (#24) made this likely between its reads and its writes, so its Package writes now drop the old snapshot first. Every other write still has the problem.
+
 **Blocks:** the MCP pull server (ADR-0004: the stdio process the harness spawns, #41), and any other long-lived process that reads what workers or other sessions write.
 
 ## Scheduled timer
@@ -96,7 +104,7 @@ ADR-0004 decides there is a scheduled timer, a systemd user timer or cron, that 
 
 Token usage and cost are recorded per Analyst run, one analysis of one Task, per model actually used (#18). ADR-0005 also says they are Metrics in the system's own GQM plan, per run, per Task and per role, and that plan does not exist yet. Still undecided: which Goal and Questions they answer, how per-role cost is recorded once the Advisor and Packager make LLM calls, and how prices are kept current (the Anthropic adapter holds a price table; a model it cannot price records an unknown cost).
 
-Recording cost per Task and as Metrics was moved out of the Analyst spec to the Self-evaluation spec (#6) in #78; spec #3 keeps only the per-run recording.
+Recording cost per Task and as Metrics was moved out of the Analyst spec to the Self-evaluation spec (#6) in #78; spec #3 keeps only the per-run recording. The Packager makes model calls since #24 and records none of their usage yet.
 
 **Blocks:** self-evaluation of what the Experience Factory costs (#6).
 
@@ -126,9 +134,9 @@ The standing Goals shipped by default (examples raised: "understand why Tasks fa
 Values the design depends on but did not fix:
 - Default Trace retention window (30 days proposed as a starting guess, to be calibrated from how long downstream signals take to arrive). Until one is chosen, a Project that has not set a window keeps its Traces whole (#16).
 - Push budget per Task and the size of the slot for Lessons Learned
-- Recurrence count N for promoting a Lesson Learned to a Candidate Package
+- Default recurrence threshold for promoting a Lesson Learned to a Candidate Package. Until a human sets one, nothing is promoted (#24).
 - Number of Projects needed to promote a Package to Organization scope
-- Expiry window for Lessons Learned that never recur
+- Default expiry window for Lessons Learned that stop recurring. Until a human sets one, none expires (#24).
 - Age T after which a Validated Package must be re-validated
 - Default Holdout fraction
 - Thresholds for "measured effect" counting as positive, neutral or negative

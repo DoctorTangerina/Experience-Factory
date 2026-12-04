@@ -236,6 +236,38 @@ class LessonProposalStore(Protocol):
         ...
 
 
+class LessonPromotionStore(Protocol):
+    def put_lesson_expiry_window(self, window: timedelta) -> None:
+        """Store `window` as the Organization's expiry window for Lessons Learned, replacing any
+        earlier one."""
+        ...
+
+    def lesson_expiry_window(self) -> timedelta | None:
+        """The Organization's expiry window for Lessons Learned, or None if none was set."""
+        ...
+
+    def lessons_proposed_at(self) -> dict[str, datetime]:
+        """When the Analyst proposed each Lesson Learned admitted so far, by Package id."""
+        ...
+
+    def ended_tasks(self) -> list[TaskEnd]:
+        """Every ended Task with its Project and the time it ended, in the order they opened."""
+        ...
+
+    def add_contradictions(self, package_ids: Sequence[str], spans: Sequence[str]) -> None:
+        """Store the Trace spans cited in `spans` as contradicting each of the given Packages, after
+        the ones already stored for it."""
+        ...
+
+    def put_recurrence_threshold(self, tasks: int) -> None:
+        """Store `tasks` as the Organization's recurrence threshold, replacing any earlier one."""
+        ...
+
+    def recurrence_threshold(self) -> int | None:
+        """The Organization's recurrence threshold, or None if none was set."""
+        ...
+
+
 class GqmProposalStore(Protocol):
     def gqm_proposals(self, task_id: str) -> list[GqmProposal]:
         """The stored GQM proposals of the Task with id `task_id`, in the order stored, each with
@@ -402,6 +434,7 @@ class Store(
     TraceRetentionStore,
     EvidencePackStore,
     PackageStore,
+    LessonPromotionStore,
     Protocol,
 ):
     """Everything the core persists."""

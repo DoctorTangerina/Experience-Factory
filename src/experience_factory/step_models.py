@@ -34,6 +34,12 @@ class ExperienceFactoryStep(StrEnum):
     """The Analyst's proposal of Questions and Metrics for a human to approve. Its model is also the
     judge of the Judged Metrics it proposes (ADR-0013)."""
 
+    LESSON_COMPARISON = "lesson_comparison"
+    """The Packager's comparison of a Project's Lessons Learned, to find those that say the same."""
+
+    LESSON_TRACE_CHECK = "lesson_trace_check"
+    """The Packager's check of a recurring lesson against a Trace that might contradict it."""
+
 
 @dataclass(frozen=True)
 class StepModel:

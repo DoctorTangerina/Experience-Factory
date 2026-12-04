@@ -120,6 +120,8 @@ class Package:
     `history` lists the states it has been in, oldest first: its last entry is its current
     `state`. `superseded_by` is the id of the Package that replaced a Superseded Package.
     `baseline` holds the numbers of a Relationship Package; no other Package has one.
+    `contradictions` are the Trace spans found to contradict a Lesson Learned, which keep it from
+    being promoted.
     """
 
     id: str
@@ -134,6 +136,7 @@ class Package:
     history: tuple[StateChange, ...]
     superseded_by: str | None = None
     baseline: Baseline | None = None
+    contradictions: tuple[str, ...] = ()
 
     @property
     def state(self) -> PackageState:

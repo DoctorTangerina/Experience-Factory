@@ -81,21 +81,21 @@ Decision guidance about how to conduct work: when to plan, when to ask the human
 A validated dataset of per-Task Metric values with their Characterization and Goals. It is never given to Project Agents.
 
 **Lesson Learned**:
-The entry state of a Package: a lesson the Analyst proposed and the Packager admitted, but nobody has validated yet, with a tentative package type: Product, Process, Tool or Management, the types an LLM writes (ADR-0012). It must be linked to at least one Goal, to its evidence and to the Characterization it came from. Only Project Agents in the Project it came from can see it.
+The entry state of a Package: a lesson the Analyst proposed and the Packager admitted, but nobody has validated yet, with a tentative package type: Product, Process, Tool or Management, the types an LLM writes (ADR-0012). It must be linked to at least one Goal, to its evidence and to the Characterization it came from. Only Project Agents in the Project it came from can see it. It expires, becoming a Retired Package, once no other Task has repeated it within the expiry window.
 _Avoid_: Insight, memory, note
 
 **Candidate Package**:
-A Package promoted from Lessons Learned because the same lesson recurred across Tasks and the Traces don't contradict it, but whose effect on Outcomes hasn't been measured yet.
+A Package promoted from Lessons Learned because the same lesson recurred across Tasks of one Project and that Project's Traces don't contradict it, but whose effect on Outcomes hasn't been measured yet.
 
 **Validated Package**:
 A Package whose effect on Outcomes has been measured as positive, or a Relationship Package, whose numbers are computed. Only Validated Packages cross Project boundaries. A human may fast-track or veto at any stage.
 
 **Retired Package**:
-A Package withdrawn because its effect turned neutral or negative, evidence contradicted it, it fell dormant, or it failed re-validation. Retired Packages are kept with the reason so disproven lessons are not learned again.
+A Package withdrawn because its effect turned neutral or negative, evidence contradicted it, it fell dormant, or it failed re-validation, or a Lesson Learned that did not recur. Retired Packages are kept with the reason so disproven lessons are not learned again. A lesson that did not recur is not disproven.
 _Avoid_: Deleted, archived
 
 **Superseded Package**:
-A Retired Package replaced by a newer Package that covers the same experience.
+A Package or Lesson Learned replaced by another Package that covers the same experience.
 
 **Applicability Scope**:
 The constraints over Characterization attributes that say where a Package applies. It starts at the origin Project and is widened or narrowed as the Package succeeds or fails in other Projects.

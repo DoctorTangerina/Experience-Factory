@@ -8,7 +8,7 @@ import json
 import os
 import sqlite3
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
 from datetime import datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
@@ -363,6 +363,12 @@ CREATE TABLE IF NOT EXISTS lesson_admissions (
     package_id  TEXT REFERENCES packages (id) DEFERRABLE INITIALLY DEFERRED
 );
 
+-- The Organization's settings for promoting and expiring Lessons Learned that have been set.
+CREATE TABLE IF NOT EXISTS lesson_settings (
+    name  TEXT    NOT NULL PRIMARY KEY,
+    value INTEGER NOT NULL
+);
+
 -- The Questions and Metrics the Analyst proposed to the GQM plan, in the order proposed (ADR-0013).
 -- A proposal is a new Question (question_id) with its Metrics, or one Metric for a Question in
 -- force (question_id NULL); its elements are in questions and metrics at version 1, where their
@@ -426,6 +432,14 @@ CREATE TABLE IF NOT EXISTS package_history (
     PRIMARY KEY (package_id, position)
 );
 
+-- The Trace spans found to contradict a Lesson Learned, as references, in the order found. They
+-- stay when Trace retention removes the spans themselves.
+CREATE TABLE IF NOT EXISTS package_contradictions (
+    package_id TEXT NOT NULL REFERENCES packages (id),
+    span       TEXT NOT NULL,
+    PRIMARY KEY (package_id, span)
+);
+
 -- The numbers of a Relationship Package: at most one baseline per Package.
 CREATE TABLE IF NOT EXISTS package_baselines (
     package_id     TEXT    NOT NULL PRIMARY KEY REFERENCES packages (id),
@@ -456,6 +470,15 @@ class SqliteStore:
 
     def close(self) -> None:
         self._conn.close()
+
+    @contextlib.contextmanager
+    def _write_from_latest(self) -> Generator[None]:
+        """A write transaction that starts from what other processes have committed by now. Without
+        it, a write fails if another process wrote since this connection last read, as happens
+        during a model call (docs/pending-decisions.md, Long-lived processes)."""
+        self._conn.rollback()
+        with self._conn:
+            yield
 
     def _next_seq(self, table: str) -> int:
         row = self._conn.execute(f"SELECT COALESCE(MAX(seq), 0) + 1 FROM {table}").fetchone()
@@ -1221,6 +1244,40 @@ class SqliteStore:
             for row in rows
         ]
 
+    def put_recurrence_threshold(self, tasks: int) -> None:
+        self._put_lesson_setting("recurrence_threshold", tasks)
+
+    def recurrence_threshold(self) -> int | None:
+        return self._lesson_setting("recurrence_threshold")
+
+    def put_lesson_expiry_window(self, window: timedelta) -> None:
+        self._put_lesson_setting("expiry_window_us", window // _MICROSECOND)
+
+    def lesson_expiry_window(self) -> timedelta | None:
+        window = self._lesson_setting("expiry_window_us")
+        return None if window is None else window * _MICROSECOND
+
+    def lessons_proposed_at(self) -> dict[str, datetime]:
+        rows = self._conn.execute(
+            "SELECT a.package_id, p.proposed_at FROM lesson_admissions a"
+            " JOIN lesson_proposals p ON p.id = a.proposal_id WHERE a.package_id IS NOT NULL"
+        )
+        return {row["package_id"]: datetime.fromisoformat(row["proposed_at"]) for row in rows}
+
+    def _put_lesson_setting(self, name: str, value: int) -> None:
+        with self._conn:
+            self._conn.execute(
+                "INSERT INTO lesson_settings (name, value) VALUES (?, ?)"
+                " ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+                (name, value),
+            )
+
+    def _lesson_setting(self, name: str) -> int | None:
+        row = self._conn.execute(
+            "SELECT value FROM lesson_settings WHERE name = ?", (name,)
+        ).fetchone()
+        return None if row is None else int(row["value"])
+
     def task_characterization(self, task_id: str) -> Characterization | None:
         row = self._conn.execute(
             "SELECT schema_version, characterization_json FROM task_starts WHERE task_id = ?",
@@ -1517,7 +1574,7 @@ class SqliteStore:
     # Packages
 
     def add_package(self, package: Package) -> None:
-        with self._conn:
+        with self._write_from_latest():
             self._insert_package(package)
 
     def _insert_package(self, package: Package) -> None:
@@ -1574,7 +1631,7 @@ class SqliteStore:
     def add_package_state(
         self, package_id: str, change: StateChange, superseded_by: str | None
     ) -> None:
-        with self._conn:
+        with self._write_from_latest():
             self._conn.execute(
                 "INSERT INTO package_history (package_id, position, state, reason)"
                 " SELECT ?, coalesce(max(position), -1) + 1, ?, ? FROM package_history"
@@ -1583,6 +1640,14 @@ class SqliteStore:
             )
             self._conn.execute(
                 "UPDATE packages SET superseded_by = ? WHERE id = ?", (superseded_by, package_id)
+            )
+
+    def add_contradictions(self, package_ids: Sequence[str], spans: Sequence[str]) -> None:
+        with self._write_from_latest():
+            self._conn.executemany(
+                "INSERT INTO package_contradictions (package_id, span) VALUES (?, ?)"
+                " ON CONFLICT DO NOTHING",
+                [(package_id, span) for package_id in package_ids for span in spans],
             )
 
     def find_package(self, package_id: str) -> Package | None:
@@ -1601,6 +1666,10 @@ class SqliteStore:
         ).fetchall()
         history = self._conn.execute(
             "SELECT state, reason FROM package_history WHERE package_id = ? ORDER BY position",
+            (row["id"],),
+        ).fetchall()
+        contradictions = self._conn.execute(
+            "SELECT span FROM package_contradictions WHERE package_id = ? ORDER BY rowid",
             (row["id"],),
         ).fetchall()
         scope: dict[str, list[str]] = json.loads(row["scope_json"])
@@ -1623,6 +1692,7 @@ class SqliteStore:
             history=tuple(StateChange(PackageState(h["state"]), h["reason"]) for h in history),
             superseded_by=row["superseded_by"],
             baseline=self._baseline_of(row["id"]),
+            contradictions=tuple(c["span"] for c in contradictions),
         )
 
     def _baseline_of(self, package_id: str) -> Baseline | None:

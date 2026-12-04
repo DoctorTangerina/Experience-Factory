@@ -34,6 +34,7 @@ from experience_factory.harness_adapters import (
     HarnessCapability,
 )
 from experience_factory.lesson_admission import LessonAdmission
+from experience_factory.lesson_promotion import LessonPromotion
 from experience_factory.lessons import LessonLearnedProposal
 from experience_factory.outcomes import DownstreamSignalKind, Outcome
 from experience_factory.packager import Packager
@@ -70,11 +71,16 @@ class ExperienceBase:
         self._trace_retention = TraceRetention(store, store, store, self._traces)
         self._evidence_packs = EvidencePacks(store, store)
         self._packages = ExperienceBasePackages(store)
+        self._step_models = StepModels(store)
+        models = FoundationModels(foundation_models)
+        self._lesson_promotion = LessonPromotion(
+            store, self._packages, self._traces, self._step_models, models, clock
+        )
         self._packager = Packager(
             LessonAdmission(store, store, self._plan),
             RelationshipPackages(store, store, self._packages, self._data_packages),
+            self._lesson_promotion,
         )
-        self._step_models = StepModels(store)
         self._analyst = Analyst(
             store,
             store,
@@ -83,7 +89,7 @@ class ExperienceBase:
             self._evidence_packs,
             self._data_packages,
             self._step_models,
-            FoundationModels(foundation_models),
+            models,
             clock,
         )
 
@@ -601,13 +607,39 @@ class ExperienceBase:
 
     def run_packager(self) -> None:
         """Run the Packager once across all Tasks: the periodic run a scheduled timer triggers
-        (ADR-0004). It admits the Lessons Learned the Analyst proposed, and computes the
-        Relationship Packages from the Data Packages recorded so far. Promotion, validation and
-        retirement are not built yet.
+        (ADR-0004). It admits the Lessons Learned the Analyst proposed, computes the Relationship
+        Packages from the Data Packages recorded so far, promotes the Lessons Learned that recur
+        across Tasks to Candidate Packages, and expires those that stopped recurring. Validation and
+        the other retirements are not built yet.
 
         A proposal whose Goals are all out of force by now is declined: it is never admitted.
+        Promotion needs the recurrence threshold and the Step Models of the lesson comparison and
+        Trace check steps; expiry needs the expiry window and the lesson comparison's Step Model.
+
+        Raises LessonPromotionFailedError, once everything else is done, if promoting or expiring
+        the Lessons Learned of any Project failed. The next run tries again.
         """
         self._packager.run()
+
+    def set_recurrence_threshold(self, tasks: int) -> None:
+        """Promote a Lesson Learned once it was learned from `tasks` Tasks, at least two (a human's
+        operation). A later setting replaces the earlier one. The default is deferred, so nothing is
+        promoted until it is set."""
+        self._lesson_promotion.set_recurrence_threshold(tasks)
+
+    def recurrence_threshold(self) -> int | None:
+        """How many Tasks a lesson must recur in to be promoted, or None if it was never set."""
+        return self._lesson_promotion.recurrence_threshold()
+
+    def set_lesson_expiry_window(self, window: timedelta) -> None:
+        """Expire a Lesson Learned once no other Task has repeated it for `window` (a human's
+        operation). A later setting replaces the earlier one. The default is deferred, so nothing
+        expires until it is set."""
+        self._lesson_promotion.set_expiry_window(window)
+
+    def lesson_expiry_window(self) -> timedelta | None:
+        """The expiry window for Lessons Learned, or None if it was never set."""
+        return self._lesson_promotion.expiry_window()
 
     def admit_predecessor_lessons(self, task_id: str) -> None:
         """Admit the Lessons Learned proposed for the Predecessor Tasks of the starting Task with
