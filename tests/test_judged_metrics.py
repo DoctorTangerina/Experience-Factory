@@ -257,7 +257,7 @@ def test_an_analyst_run_records_its_token_usage_and_cost(
     assert run.cost_usd == pytest.approx(0.0028)
 
 
-def test_an_analyst_run_with_no_judged_metric_uses_no_tokens(
+def test_an_analyst_run_that_calls_no_model_uses_no_tokens(
     experience_base: ArrangeableExperienceBase, adapter: FakeHarnessAdapter
 ) -> None:
     goal = define_project_goal(experience_base)

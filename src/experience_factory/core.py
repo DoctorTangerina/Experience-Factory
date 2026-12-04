@@ -156,10 +156,8 @@ class ExperienceBase:
         return self._plan.add_question(goal_id, text=text)
 
     def propose_question(self, goal_id: str, *, text: str) -> Question:
-        """Propose a Question refining the Goal with id `goal_id` (the Analyst's operation).
-
-        It is not in force until a human approves it.
-        """
+        """Propose a Question refining the Goal with id `goal_id`. It is not in force until a human
+        approves it. The Analyst's own proposals come from its analyses (`gqm_proposals`)."""
         return self._plan.add_question(goal_id, text=text, state=ApprovalState.PROPOSED)
 
     def approve_question(self, question_id: str) -> None:
@@ -216,9 +214,9 @@ class ExperienceBase:
         judge: Judge | None = None,
         computation: str | None = None,
     ) -> Metric:
-        """Propose a Metric answering the Question with id `question_id` (the Analyst's
-        operation). It is checked like an added Metric, and not in force until a human approves
-        it."""
+        """Propose a Metric answering the Question with id `question_id`. It is checked like an
+        added Metric, and not in force until a human approves it. The Analyst's own proposals come
+        from its analyses (`gqm_proposals`)."""
         return self._plan.add_metric(
             question_id,
             name=name,

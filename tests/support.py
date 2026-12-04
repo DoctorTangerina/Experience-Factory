@@ -225,7 +225,7 @@ class FakeFoundationModel:
         self.outcome_answer: dict[str, JsonValue] = {
             "reasoning": "The flaky test passes and nothing regressed.",
             "rating": "positive",
-            "evidence": ["span 2"],
+            "evidence": [],
         }
         self.lesson_answer: dict[str, JsonValue] = {"lessons": []}
         self.gqm_answer: dict[str, JsonValue] = {"metrics": [], "questions": []}

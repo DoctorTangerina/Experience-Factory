@@ -174,6 +174,34 @@ def test_a_metric_proposal_is_recorded_as_proposed_not_in_force(
     assert [m.name for m in experience_base.metrics_in_force(question.id)] == ["test runs per Task"]
 
 
+def test_a_metric_the_analyst_proposed_is_extracted_only_once_a_human_approves_it(
+    experience_base: ArrangeableExperienceBase,
+    adapter: FakeHarnessAdapter,
+    fake_model: FakeFoundationModel,
+) -> None:
+    goal, question = _goal_with_question(experience_base)
+    experience_base.set_step_model(ExperienceFactoryStep.GQM_PROPOSAL, GQM_MODEL)
+    task = _ended_task(experience_base, adapter, [goal])
+    tool_calls = _metric(name="tool calls per Task", computation="trace.tool_calls")
+    fake_model.gqm_answer = _answer(
+        metrics=[_metric_proposal(question.id, [f"{task.id}#span-2"], metric=tool_calls)]
+    )
+    experience_base.run_analyst(task.id)
+    [proposal] = experience_base.gqm_proposals(task.id)
+    [metric] = proposal.metrics
+    fake_model.gqm_answer = _answer()
+
+    before = _ended_task(experience_base, adapter, [goal])
+    experience_base.run_analyst(before.id)
+    assert experience_base.data_package_records() == []
+
+    experience_base.approve_metric(metric.id)
+    after = _ended_task(experience_base, adapter, [goal])
+    experience_base.run_analyst(after.id)
+    records = experience_base.data_package_records()
+    assert [(r.task_id, r.metric.id, r.value) for r in records] == [(after.id, metric.id, 2)]
+
+
 def test_a_question_proposal_is_recorded_with_its_metrics_as_proposed_not_in_force(
     experience_base: ArrangeableExperienceBase,
     adapter: FakeHarnessAdapter,

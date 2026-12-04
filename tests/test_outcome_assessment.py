@@ -125,7 +125,7 @@ def test_a_goals_assessment_rates_the_task_and_names_the_model_that_produced_it(
     fake_model.outcome_answer = {
         "reasoning": "The test passes, but only after three reruns.",
         "rating": "mixed",
-        "evidence": ["span 2"],
+        "evidence": [],
     }
     fake_model.served_by = "fake-outcome-1-20261101"
     task = _ended_task(experience_base, adapter, [goal])
@@ -237,7 +237,7 @@ def _analysed_task(
 REVERTED: dict[str, JsonValue] = {
     "reasoning": "The fix was reverted, so the flaky test is back.",
     "rating": "negative",
-    "evidence": ["revert abc123"],
+    "evidence": [],
 }
 
 
