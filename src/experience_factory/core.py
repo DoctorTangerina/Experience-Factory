@@ -33,6 +33,7 @@ from experience_factory.harness_adapters import (
     HarnessCapabilities,
     HarnessCapability,
 )
+from experience_factory.lesson_admission import LessonAdmission
 from experience_factory.lessons import LessonLearnedProposal
 from experience_factory.outcomes import DownstreamSignalKind, Outcome
 from experience_factory.packager import Packager
@@ -70,7 +71,8 @@ class ExperienceBase:
         self._evidence_packs = EvidencePacks(store, store)
         self._packages = ExperienceBasePackages(store)
         self._packager = Packager(
-            RelationshipPackages(store, store, self._packages, self._data_packages)
+            LessonAdmission(store, store, self._plan),
+            RelationshipPackages(store, store, self._packages, self._data_packages),
         )
         self._step_models = StepModels(store)
         self._analyst = Analyst(
@@ -599,9 +601,22 @@ class ExperienceBase:
 
     def run_packager(self) -> None:
         """Run the Packager once across all Tasks: the periodic run a scheduled timer triggers
-        (ADR-0004). It computes the Relationship Packages from the Data Packages recorded so far.
-        Admission, promotion, validation and retirement are not built yet."""
+        (ADR-0004). It admits the Lessons Learned the Analyst proposed, and computes the
+        Relationship Packages from the Data Packages recorded so far. Promotion, validation and
+        retirement are not built yet.
+
+        A proposal whose Goals are all out of force by now is declined: it is never admitted.
+        """
         self._packager.run()
+
+    def admit_predecessor_lessons(self, task_id: str) -> None:
+        """Admit the Lessons Learned proposed for the Predecessor Tasks of the starting Task with
+        id `task_id`, and nothing else (what the Advisor requests before it pushes).
+
+        It does not wait for the Analyst: a Predecessor Task not analysed yet has nothing to admit,
+        and its Lessons Learned are admitted by a later run.
+        """
+        self._packager.admit_predecessor_lessons(task_id)
 
 
 def open_experience_base(
