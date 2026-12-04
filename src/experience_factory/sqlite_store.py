@@ -48,6 +48,7 @@ from experience_factory.outcomes import (
 )
 from experience_factory.packages import (
     ApplicabilityScope,
+    Baseline,
     Package,
     PackageState,
     PackageType,
@@ -417,6 +418,19 @@ CREATE TABLE IF NOT EXISTS package_history (
     reason     TEXT    NOT NULL,
     PRIMARY KEY (package_id, position)
 );
+
+-- The numbers of a Relationship Package: at most one baseline per Package.
+CREATE TABLE IF NOT EXISTS package_baselines (
+    package_id     TEXT    NOT NULL PRIMARY KEY REFERENCES packages (id),
+    metric_id      TEXT    NOT NULL,
+    metric_version INTEGER NOT NULL,
+    sample_size    INTEGER NOT NULL,
+    median         REAL    NOT NULL,
+    lower_quartile REAL    NOT NULL,
+    upper_quartile REAL    NOT NULL,
+    mean           REAL    NOT NULL,
+    FOREIGN KEY (metric_id, metric_version) REFERENCES metrics (id, version)
+);
 """
 
 
@@ -484,6 +498,12 @@ class SqliteStore:
                 ),
             )
         return goal
+
+    def goal_of_question(self, question_id: str) -> str:
+        row = self._conn.execute(
+            "SELECT goal_id FROM questions WHERE id = ? LIMIT 1", (question_id,)
+        ).fetchone()
+        return row["goal_id"]
 
     def add_goal_version(self, goal_id: str, statement: GoalStatement) -> Goal:
         with self._conn:
@@ -1499,6 +1519,22 @@ class SqliteStore:
                     for i, change in enumerate(package.history)
                 ],
             )
+            if (baseline := package.baseline) is not None:
+                self._conn.execute(
+                    "INSERT INTO package_baselines (package_id, metric_id, metric_version,"
+                    " sample_size, median, lower_quartile, upper_quartile, mean)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        package.id,
+                        baseline.metric.id,
+                        baseline.metric.version,
+                        baseline.sample_size,
+                        baseline.median,
+                        baseline.lower_quartile,
+                        baseline.upper_quartile,
+                        baseline.mean,
+                    ),
+                )
 
     def add_package_state(
         self, package_id: str, change: StateChange, superseded_by: str | None
@@ -1551,6 +1587,22 @@ class SqliteStore:
             ),
             history=tuple(StateChange(PackageState(h["state"]), h["reason"]) for h in history),
             superseded_by=row["superseded_by"],
+            baseline=self._baseline_of(row["id"]),
+        )
+
+    def _baseline_of(self, package_id: str) -> Baseline | None:
+        row = self._conn.execute(
+            "SELECT * FROM package_baselines WHERE package_id = ?", (package_id,)
+        ).fetchone()
+        if row is None:
+            return None
+        return Baseline(
+            metric=self._metric(row["metric_id"], row["metric_version"]),
+            sample_size=row["sample_size"],
+            median=row["median"],
+            lower_quartile=row["lower_quartile"],
+            upper_quartile=row["upper_quartile"],
+            mean=row["mean"],
         )
 
     def _goals_of_task(self, task_id: str) -> tuple[Goal, ...]:

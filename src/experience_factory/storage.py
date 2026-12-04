@@ -352,6 +352,10 @@ class PackageStore(Protocol):
         """The latest version of the Goal, without its Questions."""
         ...
 
+    def goal_of_question(self, question_id: str) -> str:
+        """The id of the Goal the Question with id `question_id` refines."""
+        ...
+
     def add_package(self, package: Package) -> None:
         """Store `package` with its state history. Nothing removes a stored Package."""
         ...

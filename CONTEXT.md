@@ -68,7 +68,7 @@ A structured procedure for doing something: when it applies, its steps, its know
 _Avoid_: Playbook, recipe (as terms; the Package may be rendered as a skill)
 
 **Relationship Package**:
-A baseline or simple relation over Metrics conditioned on Characterization attributes, computed from Data Packages rather than written.
+A baseline or simple relation over Metrics conditioned on Characterization attributes, computed from Data Packages rather than written. It is never a Lesson Learned or a Candidate Package first: it enters the Experience Base as a Validated Package, because it states recorded numbers.
 _Avoid_: Model, prediction, estimate
 
 **Tool Package**:
@@ -88,7 +88,7 @@ _Avoid_: Insight, memory, note
 A Package promoted from Lessons Learned because the same lesson recurred across Tasks and the Traces don't contradict it, but whose effect on Outcomes hasn't been measured yet.
 
 **Validated Package**:
-A Package whose effect on Outcomes has been measured as positive. Only Validated Packages cross Project boundaries. A human may fast-track or veto at any stage.
+A Package whose effect on Outcomes has been measured as positive, or a Relationship Package, whose numbers are computed. Only Validated Packages cross Project boundaries. A human may fast-track or veto at any stage.
 
 **Retired Package**:
 A Package withdrawn because its effect turned neutral or negative, evidence contradicted it, it fell dormant, or it failed re-validation. Retired Packages are kept with the reason so disproven lessons are not learned again.

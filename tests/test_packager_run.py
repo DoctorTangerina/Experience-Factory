@@ -1,5 +1,5 @@
-"""#11: A Packager run can be triggered through the core public API. It changes nothing yet, and
-Retired and Superseded Packages are never deleted."""
+"""#11: A Packager run can be triggered through the core public API. With no Data
+Packages it changes nothing, and Retired and Superseded Packages are never deleted."""
 
 from experience_factory import Goal, PackageState
 from tests.support import ArrangeableExperienceBase

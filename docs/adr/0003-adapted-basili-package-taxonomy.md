@@ -19,3 +19,4 @@ The Experience Base types its Packages using Basili's six content categories, ad
 
 - Relationship Packages depend on Data Packages, and Management Packages depend on Relationship Packages, so the milestones follow that dependency order.
 - A Lesson Learned's type is tentative. The Packager may retype it on promotion.
+- Relationship Packages are the exception to every Package starting as a Lesson Learned. They state recorded numbers, so there is no lesson whose effect could be measured, and they enter the Experience Base as Validated Packages (#26).
