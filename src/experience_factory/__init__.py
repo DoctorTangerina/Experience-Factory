@@ -70,6 +70,12 @@ from experience_factory.harness_adapters import (
     HarnessCapabilities,
     HarnessCapability,
 )
+from experience_factory.lesson_contradictions import LessonContradiction
+from experience_factory.lesson_promotion import (
+    InvalidExpiryWindowError,
+    InvalidRecurrenceThresholdError,
+    LessonPromotionFailedError,
+)
 from experience_factory.lessons import LessonLearnedProposal
 from experience_factory.outcomes import (
     AssessmentSource,
@@ -165,11 +171,15 @@ __all__ = [
     "IncompleteModelOutputError",
     "IncompleteStepModelError",
     "InvalidClaimStatusError",
+    "InvalidExpiryWindowError",
     "InvalidModelOutputError",
+    "InvalidRecurrenceThresholdError",
     "InvalidRetentionWindowError",
     "JsonValue",
     "Judge",
+    "LessonContradiction",
     "LessonLearnedProposal",
+    "LessonPromotionFailedError",
     "Manifest",
     "Metric",
     "MetricDefinition",

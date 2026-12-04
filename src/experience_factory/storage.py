@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     )
     from experience_factory.gqm_proposals import GqmProposal
     from experience_factory.harness_adapters import HarnessCapability
+    from experience_factory.lesson_contradictions import LessonContradiction
     from experience_factory.lessons import LessonLearnedProposal
     from experience_factory.outcomes import (
         DownstreamSignal,
@@ -236,6 +237,33 @@ class LessonProposalStore(Protocol):
         ...
 
 
+class LessonPromotionStore(Protocol):
+    def put_lesson_expiry_window(self, window: timedelta) -> None:
+        """Store `window` as the Organization's expiry window for Lessons Learned, replacing any
+        earlier one."""
+        ...
+
+    def lesson_expiry_window(self) -> timedelta | None:
+        """The Organization's expiry window for Lessons Learned, or None if none was set."""
+        ...
+
+    def lessons_proposed_at(self) -> dict[str, datetime]:
+        """When the Analyst proposed each Lesson Learned admitted so far, by Package id."""
+        ...
+
+    def contradicted_lesson_ids(self) -> set[str]:
+        """The ids of the Lessons Learned that any stored contradiction names."""
+        ...
+
+    def put_recurrence_threshold(self, tasks: int) -> None:
+        """Store `tasks` as the Organization's recurrence threshold, replacing any earlier one."""
+        ...
+
+    def recurrence_threshold(self) -> int | None:
+        """The Organization's recurrence threshold, or None if none was set."""
+        ...
+
+
 class GqmProposalStore(Protocol):
     def gqm_proposals(self, task_id: str) -> list[GqmProposal]:
         """The stored GQM proposals of the Task with id `task_id`, in the order stored, each with
@@ -253,13 +281,19 @@ class AnalysisStore(OutcomeStore, LessonProposalStore, GqmProposalStore, Protoco
         signals_considered: int,
         lessons: Sequence[LessonLearnedProposal],
         gqm_proposals: Sequence[GqmProposal],
+        contradictions: Sequence[LessonContradiction],
     ) -> None:
         """Store what one analysis of the Task found last, all at once: the Task's next Outcome
         revision, holding `assessments` in order and taking into account the Task's first
         `signals_considered` downstream signals (no revision if `assessments` is None), the
-        Lesson Learned proposals `lessons` after the Task's earlier ones, and the GQM proposals
+        Lesson Learned proposals `lessons` after the Task's earlier ones, the GQM proposals
         `gqm_proposals` after the Task's earlier ones, their Questions and Metrics entering the GQM
-        plan as proposed."""
+        plan as proposed, and the lesson contradictions `contradictions` after the Task's earlier
+        ones."""
+        ...
+
+    def lesson_contradictions(self, task_id: str) -> list[LessonContradiction]:
+        """The stored lesson contradictions of the Task with id `task_id`, in the order stored."""
         ...
 
     def task_characterization(self, task_id: str) -> Characterization | None:
@@ -402,6 +436,7 @@ class Store(
     TraceRetentionStore,
     EvidencePackStore,
     PackageStore,
+    LessonPromotionStore,
     Protocol,
 ):
     """Everything the core persists."""

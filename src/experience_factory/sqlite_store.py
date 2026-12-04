@@ -8,7 +8,7 @@ import json
 import os
 import sqlite3
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
 from datetime import datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
@@ -37,6 +37,7 @@ from experience_factory.gqm import (
 )
 from experience_factory.gqm_proposals import GqmProposal
 from experience_factory.harness_adapters import HarnessCapability
+from experience_factory.lesson_contradictions import LessonContradiction
 from experience_factory.lessons import LessonLearnedProposal
 from experience_factory.outcomes import (
     AssessmentSource,
@@ -363,6 +364,23 @@ CREATE TABLE IF NOT EXISTS lesson_admissions (
     package_id  TEXT REFERENCES packages (id) DEFERRABLE INITIALLY DEFERRED
 );
 
+-- The Lessons Learned the Analyst found a Task's Trace to contradict, in the order found. Rows are
+-- never deleted, so they outlive the spans they cite; evidence is a JSON list.
+CREATE TABLE IF NOT EXISTS lesson_contradictions (
+    task_id   TEXT    NOT NULL REFERENCES task_boundaries (id),
+    lesson_id TEXT    NOT NULL REFERENCES packages (id),
+    reasoning TEXT    NOT NULL,
+    evidence  TEXT    NOT NULL,
+    model     TEXT    NOT NULL,
+    seq       INTEGER NOT NULL
+);
+
+-- The Organization's settings for promoting and expiring Lessons Learned that have been set.
+CREATE TABLE IF NOT EXISTS lesson_settings (
+    name  TEXT    NOT NULL PRIMARY KEY,
+    value INTEGER NOT NULL
+);
+
 -- The Questions and Metrics the Analyst proposed to the GQM plan, in the order proposed (ADR-0013).
 -- A proposal is a new Question (question_id) with its Metrics, or one Metric for a Question in
 -- force (question_id NULL); its elements are in questions and metrics at version 1, where their
@@ -456,6 +474,15 @@ class SqliteStore:
 
     def close(self) -> None:
         self._conn.close()
+
+    @contextlib.contextmanager
+    def _write_from_latest(self) -> Generator[None]:
+        """A write transaction that starts from what other processes have committed by now. Without
+        it, a write fails if another process wrote since this connection last read, as happens
+        during a model call (docs/pending-decisions.md, Long-lived processes)."""
+        self._conn.rollback()
+        with self._conn:
+            yield
 
     def _next_seq(self, table: str) -> int:
         row = self._conn.execute(f"SELECT COALESCE(MAX(seq), 0) + 1 FROM {table}").fetchone()
@@ -1077,6 +1104,7 @@ class SqliteStore:
         signals_considered: int,
         lessons: Sequence[LessonLearnedProposal],
         gqm_proposals: Sequence[GqmProposal],
+        contradictions: Sequence[LessonContradiction],
     ) -> None:
         with self._conn:
             if assessments is not None:
@@ -1085,6 +1113,44 @@ class SqliteStore:
                 self._insert_lesson_proposal(lesson)
             for proposal in gqm_proposals:
                 self._insert_gqm_proposal(proposal)
+            for contradiction in contradictions:
+                self._insert_lesson_contradiction(contradiction)
+
+    def _insert_lesson_contradiction(self, contradiction: LessonContradiction) -> None:
+        self._conn.execute(
+            "INSERT INTO lesson_contradictions"
+            " (task_id, lesson_id, reasoning, evidence, model, seq)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                contradiction.task_id,
+                contradiction.lesson_id,
+                contradiction.reasoning,
+                json.dumps(list(contradiction.evidence)),
+                contradiction.model,
+                self._next_seq("lesson_contradictions"),
+            ),
+        )
+
+    def lesson_contradictions(self, task_id: str) -> list[LessonContradiction]:
+        rows = self._conn.execute(
+            "SELECT task_id, lesson_id, reasoning, evidence, model FROM lesson_contradictions"
+            " WHERE task_id = ? ORDER BY seq",
+            (task_id,),
+        )
+        return [
+            LessonContradiction(
+                task_id=row["task_id"],
+                lesson_id=row["lesson_id"],
+                reasoning=row["reasoning"],
+                evidence=tuple(json.loads(row["evidence"])),
+                model=row["model"],
+            )
+            for row in rows
+        ]
+
+    def contradicted_lesson_ids(self) -> set[str]:
+        rows = self._conn.execute("SELECT DISTINCT lesson_id FROM lesson_contradictions")
+        return {row["lesson_id"] for row in rows}
 
     def _insert_gqm_proposal(self, proposal: GqmProposal) -> None:
         proposal_id = str(uuid.uuid4())
@@ -1220,6 +1286,40 @@ class SqliteStore:
             )
             for row in rows
         ]
+
+    def put_recurrence_threshold(self, tasks: int) -> None:
+        self._put_lesson_setting("recurrence_threshold", tasks)
+
+    def recurrence_threshold(self) -> int | None:
+        return self._lesson_setting("recurrence_threshold")
+
+    def put_lesson_expiry_window(self, window: timedelta) -> None:
+        self._put_lesson_setting("expiry_window_us", window // _MICROSECOND)
+
+    def lesson_expiry_window(self) -> timedelta | None:
+        window = self._lesson_setting("expiry_window_us")
+        return None if window is None else window * _MICROSECOND
+
+    def lessons_proposed_at(self) -> dict[str, datetime]:
+        rows = self._conn.execute(
+            "SELECT a.package_id, p.proposed_at FROM lesson_admissions a"
+            " JOIN lesson_proposals p ON p.id = a.proposal_id WHERE a.package_id IS NOT NULL"
+        )
+        return {row["package_id"]: datetime.fromisoformat(row["proposed_at"]) for row in rows}
+
+    def _put_lesson_setting(self, name: str, value: int) -> None:
+        with self._conn:
+            self._conn.execute(
+                "INSERT INTO lesson_settings (name, value) VALUES (?, ?)"
+                " ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+                (name, value),
+            )
+
+    def _lesson_setting(self, name: str) -> int | None:
+        row = self._conn.execute(
+            "SELECT value FROM lesson_settings WHERE name = ?", (name,)
+        ).fetchone()
+        return None if row is None else int(row["value"])
 
     def task_characterization(self, task_id: str) -> Characterization | None:
         row = self._conn.execute(
@@ -1517,7 +1617,7 @@ class SqliteStore:
     # Packages
 
     def add_package(self, package: Package) -> None:
-        with self._conn:
+        with self._write_from_latest():
             self._insert_package(package)
 
     def _insert_package(self, package: Package) -> None:
@@ -1574,7 +1674,7 @@ class SqliteStore:
     def add_package_state(
         self, package_id: str, change: StateChange, superseded_by: str | None
     ) -> None:
-        with self._conn:
+        with self._write_from_latest():
             self._conn.execute(
                 "INSERT INTO package_history (package_id, position, state, reason)"
                 " SELECT ?, coalesce(max(position), -1) + 1, ?, ? FROM package_history"

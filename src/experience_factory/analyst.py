@@ -16,14 +16,15 @@ Each analysis of a Task is an Analyst run, recorded with the tokens it used and 
 Analysing a Task also checks each claim of its Evidence Pack against its Trace, and records the
 claim/Trace mismatches it finds (`claim_cross_check`). Last, it assesses the Task's Outcome per
 selected Goal in force (`outcomes`), proposes Questions and Metrics for what those Goals' Metrics
-cannot measure yet (`gqm_proposals`), and proposes Lessons Learned that serve those Goals
-(`lessons`), each with the model the Organization configured for that step; a step with no model
-configured is not run. The Outcome's next revision and both kinds of proposal are recorded
-together, after everything else, so a failed analysis records none of them. A downstream signal,
-such as a revert, queues the Task again, so its re-analysis revises the Outcome and proposes
-again, keeping the earlier proposals. These steps run even on a Trace retention has reduced, from
-what was kept: the retained spans, the Evidence Pack, the Metric values, the mismatches and the
-previous revision.
+cannot measure yet (`gqm_proposals`), proposes Lessons Learned that serve those Goals (`lessons`),
+and finds the Project's existing Lessons Learned that the Trace contradicts
+(`lesson_contradictions`), each with the model the Organization configured for that step; a step
+with no model configured is not run. The Outcome's next revision, both kinds of proposal and the
+contradictions are recorded together, after everything else, so a failed analysis records none of
+them. A downstream signal, such as a revert, queues the Task again, so its re-analysis revises the
+Outcome and proposes again, keeping the earlier proposals. These steps run even on a Trace retention
+has reduced, from what was kept: the retained spans, the Evidence Pack, the Metric values, the
+mismatches and the previous revision.
 
 How a Task reopened after its analysis is analysed again is not decided yet
 (docs/pending-decisions.md). For now every end queues the Task, and its analysis records only the
@@ -50,6 +51,11 @@ from experience_factory.gqm_proposals import (
     gqm_prompt,
     screen_gqm_proposal,
 )
+from experience_factory.lesson_contradictions import (
+    LessonContradiction,
+    contradictions_in,
+    trace_check_prompt,
+)
 from experience_factory.lessons import (
     LessonLearnedProposal,
     candidate_lessons,
@@ -64,6 +70,7 @@ from experience_factory.outcomes import (
     inferred_assessment,
     outcome_prompt,
 )
+from experience_factory.packages import PackageState
 from experience_factory.step_models import ExperienceFactoryStep
 from experience_factory.task_analysis import (
     SelectedGoal,
@@ -81,10 +88,11 @@ if TYPE_CHECKING:
     from experience_factory.foundation_model import FoundationModels, Spend
     from experience_factory.gqm import GqmPlan, Metric
     from experience_factory.outcomes import DownstreamSignalKind, GoalAssessment
+    from experience_factory.packages import ExperienceBasePackages
     from experience_factory.step_models import StepModel, StepModels
     from experience_factory.storage import AnalysisStore, TaskStore
     from experience_factory.tasks import Task
-    from experience_factory.traces import JsonValue, Traces
+    from experience_factory.traces import JsonValue, Trace, Traces
 
 
 class AnalysisFailedError(Exception):
@@ -185,6 +193,7 @@ class Analyst:
         traces: Traces,
         evidence_packs: EvidencePacks,
         data_packages: DataPackages,
+        packages: ExperienceBasePackages,
         step_models: StepModels,
         foundation_models: FoundationModels,
         clock: Clock,
@@ -195,6 +204,7 @@ class Analyst:
         self._traces = traces
         self._evidence_packs = evidence_packs
         self._data_packages = data_packages
+        self._packages = packages
         self._step_models = step_models
         self._foundation_models = foundation_models
         self._clock = clock
@@ -251,6 +261,10 @@ class Analyst:
     def gqm_proposals(self, task_id: str) -> list[GqmProposal]:
         require_task(self._tasks, task_id)
         return self._store.gqm_proposals(task_id)
+
+    def lesson_contradictions(self, task_id: str) -> list[LessonContradiction]:
+        require_task(self._tasks, task_id)
+        return self._store.lesson_contradictions(task_id)
 
     def report_downstream_signal(
         self, task_id: str, kind: DownstreamSignalKind, reference: str
@@ -313,6 +327,7 @@ class Analyst:
         lessons = self._run_step(
             ExperienceFactoryStep.LESSON_PROPOSAL, analysis, self._propose_lessons
         )
+        contradictions = self._check_lessons(task, trace, tally)
         # Written last and all at once, so a failed analysis leaves no partial findings.
         self._store.add_analysis_findings(
             task.id,
@@ -321,6 +336,7 @@ class Analyst:
             signals_considered=len(analysis.signals),
             lessons=lessons or (),
             gqm_proposals=gqm_proposals or (),
+            contradictions=contradictions,
         )
 
     def _run_step[Finding](
@@ -383,6 +399,24 @@ class Analyst:
                 )
             )
         return tuple(lessons)
+
+    def _check_lessons(
+        self, task: Task, trace: Trace, tally: _UsageTally
+    ) -> tuple[LessonContradiction, ...]:
+        """The Lessons Learned of the Task's Project that its Trace contradicts. It needs no
+        selected Goal: any Trace can contradict a lesson."""
+        model = self._step_models.model(ExperienceFactoryStep.LESSON_TRACE_CHECK)
+        lessons = [
+            lesson
+            for lesson in self._packages.packages(PackageState.LESSON_LEARNED)
+            if lesson.scope.project == task.project
+        ]
+        if model is None or not lessons or not trace.spans:
+            return ()
+        completion = self._foundation_models.complete(
+            model, trace_check_prompt(lessons, trace), on_spend=tally.add
+        )
+        return contradictions_in(completion, task.id, lessons, trace)
 
     def _propose_gqm(self, analysis: TaskAnalysis, model: StepModel) -> tuple[GqmProposal, ...]:
         """The Questions and Metrics this analysis proposes to the GQM plan: the model's
