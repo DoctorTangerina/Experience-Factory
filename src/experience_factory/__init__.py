@@ -70,6 +70,7 @@ from experience_factory.harness_adapters import (
     HarnessCapabilities,
     HarnessCapability,
 )
+from experience_factory.lesson_contradictions import LessonContradiction
 from experience_factory.lesson_promotion import (
     InvalidExpiryWindowError,
     InvalidRecurrenceThresholdError,
@@ -176,6 +177,7 @@ __all__ = [
     "InvalidRetentionWindowError",
     "JsonValue",
     "Judge",
+    "LessonContradiction",
     "LessonLearnedProposal",
     "LessonPromotionFailedError",
     "Manifest",

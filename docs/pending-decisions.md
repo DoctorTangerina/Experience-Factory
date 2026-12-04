@@ -85,7 +85,7 @@ A Task's start selects only Project Goals (#9), and the Analyst answers the Ques
 
 Found in #17. `SqliteStore` keeps its connection in transaction mode (`autocommit=False`), so Python keeps a transaction open even after a commit. Once an `ExperienceBase` has read from the database, it keeps reading that same snapshot until its next write, and never sees what other processes have written since. If another process has written in the meantime, that next write fails with "database is locked", and only the one after it succeeds (found in #23). Each short-lived CLI invocation or hook is unaffected. A long-lived process is not: the detached-worker test in #17 had to poll through fresh connections to see the worker's result. Options raised so far: end the read transaction after every public operation; open the connection in autocommit mode and wrap only writes in explicit transactions; or open a connection per operation.
 
-The Packager's model calls (#24) made this likely between its reads and its writes, so its Package writes now drop the old snapshot first. Every other write still has the problem.
+The Packager's comparison call (#24) made this likely between its reads and its writes, so its Package writes now drop the old snapshot first. Every other write still has the problem.
 
 **Blocks:** the MCP pull server (ADR-0004: the stdio process the harness spawns, #41), and any other long-lived process that reads what workers or other sessions write.
 

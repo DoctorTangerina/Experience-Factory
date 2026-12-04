@@ -115,12 +115,27 @@ def _say_the_same(
     }
 
 
-def _contradict(fake_model: FakeFoundationModel, span: str) -> None:
-    """Make the model find that the Trace holding `span` contradicts any lesson, at that span."""
+def _contradict(
+    experience_base: ArrangeableExperienceBase,
+    fake_model: FakeFoundationModel,
+    goal: Goal,
+    lesson: Package,
+) -> Task:
+    """Analyse a new Task whose Trace the Analyst finds to contradict `lesson` at span 2."""
+    task = _end_task(experience_base, goal)
+    experience_base.set_step_model(ExperienceFactoryStep.LESSON_TRACE_CHECK, MODEL)
+    fake_model.lesson_answer = {"lessons": []}
     fake_model.contradiction_answer = {
-        "reasoning": "Rerunning it alone hid the failure.",
-        "contradicted_by": [span],
+        "contradictions": [
+            {
+                "lesson": lesson.id,
+                "reasoning": "Rerunning it alone hid the failure.",
+                "evidence": [f"{task.id}#span-2"],
+            }
+        ]
     }
+    experience_base.run_analyst(task.id)
+    return task
 
 
 def _set_up_promotion(experience_base: ArrangeableExperienceBase, *, threshold: int) -> None:
@@ -268,68 +283,31 @@ def test_a_recurring_lesson_learned_contradicted_by_a_trace_stays_a_lesson_learn
 ) -> None:
     goal = define_project_goal(experience_base)
     lessons = [_learn(experience_base, fake_model, goal) for _ in range(2)]
+    _contradict(experience_base, fake_model, goal, lessons[1])
     _say_the_same(fake_model, lessons)
-    _contradict(fake_model, f"{lessons[1].provenance.task_ids[0]}#span-2")
     _set_up_promotion(experience_base, threshold=2)
 
     experience_base.run_packager()
 
-    assert _states(experience_base) == [PackageState.LESSON_LEARNED] * 2
+    assert experience_base.packages() == lessons
 
 
-def test_a_trace_from_a_task_the_lesson_did_not_come_from_can_contradict_it(
-    experience_base: ArrangeableExperienceBase, fake_model: FakeFoundationModel
-) -> None:
-    goal = define_project_goal(experience_base)
-    lessons = [_learn(experience_base, fake_model, goal) for _ in range(2)]
-    unrelated = _end_task(experience_base, goal)
-    _say_the_same(fake_model, lessons)
-    _contradict(fake_model, f"{unrelated.id}#span-2")
-    _set_up_promotion(experience_base, threshold=2)
-
-    experience_base.run_packager()
-
-    assert _states(experience_base) == [PackageState.LESSON_LEARNED] * 2
-
-
-def test_the_trace_of_an_open_task_is_not_checked(
-    experience_base: ArrangeableExperienceBase, fake_model: FakeFoundationModel
-) -> None:
-    goal = define_project_goal(experience_base)
-    lessons = [_learn(experience_base, fake_model, goal) for _ in range(2)]
-    adapter = FakeHarnessAdapter(experience_base)
-    still_open = adapter.start_session()
-    adapter.hand_over(
-        still_open, TraceSegment(events=(Prompt("Rerun it alone"),), end_state="completed")
-    )
-    _say_the_same(fake_model, lessons)
-    _contradict(fake_model, f"{still_open.id}#span-1")
-    _set_up_promotion(experience_base, threshold=2)
-
-    experience_base.run_packager()
-
-    assert len(experience_base.packages(state=PackageState.CANDIDATE)) == 1
-
-
-def test_a_contradiction_found_once_still_counts_after_trace_retention(
+def test_a_contradiction_still_counts_after_trace_retention(
     timed_base: ArrangeableExperienceBase, clock: FakeClock, fake_model: FakeFoundationModel
 ) -> None:
     goal = define_project_goal(timed_base)
     lessons = [_learn(timed_base, fake_model, goal) for _ in range(2)]
-    contradicting = lessons[0].provenance.task_ids[0]
-    _say_the_same(fake_model, lessons)
-    _contradict(fake_model, f"{contradicting}#span-2")
-    _set_up_promotion(timed_base, threshold=2)
-    timed_base.run_packager()
+    contradicting = _contradict(timed_base, fake_model, goal, lessons[0])
     timed_base.set_trace_retention_window(PROJECT, timedelta(days=30))
     clock.advance(timedelta(days=31))
     timed_base.apply_trace_retention()
+    _say_the_same(fake_model, lessons)
+    _set_up_promotion(timed_base, threshold=2)
 
     timed_base.run_packager()
 
-    kept = [span.reference for span in timed_base.trace(contradicting).spans]
-    assert kept == [f"{contradicting}#span-1"]
-    assert _states(timed_base) == [PackageState.LESSON_LEARNED] * 2
+    assert timed_base.trace(contradicting.id).spans == ()
+    assert timed_base.packages() == lessons
 
 
 @pytest.mark.parametrize("state", [PackageState.CANDIDATE, PackageState.VALIDATED])
@@ -411,26 +389,21 @@ def test_one_projects_failure_does_not_hold_up_the_others(
     assert isinstance(failed.value.failures["project-a"], ModelRefusalError)
 
 
-@pytest.mark.parametrize("contradicted", [False, True])
 def test_another_process_writing_during_a_model_call_does_not_fail_the_run(
     db_path: Path,
     experience_base: ArrangeableExperienceBase,
     fake_model: FakeFoundationModel,
-    contradicted: bool,
 ) -> None:
     goal = define_project_goal(experience_base)
     lessons = [_learn(experience_base, fake_model, goal) for _ in range(2)]
     _say_the_same(fake_model, lessons)
-    if contradicted:
-        _contradict(fake_model, f"{lessons[0].provenance.task_ids[0]}#span-2")
     _set_up_promotion(experience_base, threshold=2)
 
     with open_arrangeable_experience_base(db_path) as other_process:
         fake_model.while_answering = lambda: other_process.start_session(PROJECT)
         experience_base.run_packager()
 
-    candidates = experience_base.packages(state=PackageState.CANDIDATE)
-    assert len(candidates) == (0 if contradicted else 1)
+    assert len(experience_base.packages(state=PackageState.CANDIDATE)) == 1
 
 
 # BS-001: Expiry
@@ -500,7 +473,7 @@ def test_a_lesson_that_recurred_but_was_not_promoted_expires_once_it_stops_recur
     lessons = [_learn(timed_base, fake_model, goal) for _ in range(2)]
     _say_the_same(fake_model, lessons)
     if contradicted:
-        _contradict(fake_model, f"{lessons[0].provenance.task_ids[0]}#span-2")
+        _contradict(timed_base, fake_model, goal, lessons[0])
     _set_up_promotion(timed_base, threshold=threshold)
     _set_up_expiry(timed_base)
     clock.advance(timedelta(days=31))

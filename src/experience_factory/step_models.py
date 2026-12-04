@@ -38,7 +38,7 @@ class ExperienceFactoryStep(StrEnum):
     """The Packager's comparison of a Project's Lessons Learned, to find those that say the same."""
 
     LESSON_TRACE_CHECK = "lesson_trace_check"
-    """The Packager's check of a recurring lesson against a Trace that might contradict it."""
+    """The Analyst's check of a Task's Trace for what contradicts its Project's Lessons Learned."""
 
 
 @dataclass(frozen=True)

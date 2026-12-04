@@ -37,6 +37,7 @@ from experience_factory.gqm import (
 )
 from experience_factory.gqm_proposals import GqmProposal
 from experience_factory.harness_adapters import HarnessCapability
+from experience_factory.lesson_contradictions import LessonContradiction
 from experience_factory.lessons import LessonLearnedProposal
 from experience_factory.outcomes import (
     AssessmentSource,
@@ -363,6 +364,17 @@ CREATE TABLE IF NOT EXISTS lesson_admissions (
     package_id  TEXT REFERENCES packages (id) DEFERRABLE INITIALLY DEFERRED
 );
 
+-- The Lessons Learned the Analyst found a Task's Trace to contradict, in the order found. Rows are
+-- never deleted, so they outlive the spans they cite; evidence is a JSON list.
+CREATE TABLE IF NOT EXISTS lesson_contradictions (
+    task_id   TEXT    NOT NULL REFERENCES task_boundaries (id),
+    lesson_id TEXT    NOT NULL REFERENCES packages (id),
+    reasoning TEXT    NOT NULL,
+    evidence  TEXT    NOT NULL,
+    model     TEXT    NOT NULL,
+    seq       INTEGER NOT NULL
+);
+
 -- The Organization's settings for promoting and expiring Lessons Learned that have been set.
 CREATE TABLE IF NOT EXISTS lesson_settings (
     name  TEXT    NOT NULL PRIMARY KEY,
@@ -430,14 +442,6 @@ CREATE TABLE IF NOT EXISTS package_history (
                    ('lesson_learned', 'candidate', 'validated', 'retired', 'superseded')),
     reason     TEXT    NOT NULL,
     PRIMARY KEY (package_id, position)
-);
-
--- The Trace spans found to contradict a Lesson Learned, as references, in the order found. They
--- stay when Trace retention removes the spans themselves.
-CREATE TABLE IF NOT EXISTS package_contradictions (
-    package_id TEXT NOT NULL REFERENCES packages (id),
-    span       TEXT NOT NULL,
-    PRIMARY KEY (package_id, span)
 );
 
 -- The numbers of a Relationship Package: at most one baseline per Package.
@@ -1100,6 +1104,7 @@ class SqliteStore:
         signals_considered: int,
         lessons: Sequence[LessonLearnedProposal],
         gqm_proposals: Sequence[GqmProposal],
+        contradictions: Sequence[LessonContradiction],
     ) -> None:
         with self._conn:
             if assessments is not None:
@@ -1108,6 +1113,44 @@ class SqliteStore:
                 self._insert_lesson_proposal(lesson)
             for proposal in gqm_proposals:
                 self._insert_gqm_proposal(proposal)
+            for contradiction in contradictions:
+                self._insert_lesson_contradiction(contradiction)
+
+    def _insert_lesson_contradiction(self, contradiction: LessonContradiction) -> None:
+        self._conn.execute(
+            "INSERT INTO lesson_contradictions"
+            " (task_id, lesson_id, reasoning, evidence, model, seq)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                contradiction.task_id,
+                contradiction.lesson_id,
+                contradiction.reasoning,
+                json.dumps(list(contradiction.evidence)),
+                contradiction.model,
+                self._next_seq("lesson_contradictions"),
+            ),
+        )
+
+    def lesson_contradictions(self, task_id: str) -> list[LessonContradiction]:
+        rows = self._conn.execute(
+            "SELECT task_id, lesson_id, reasoning, evidence, model FROM lesson_contradictions"
+            " WHERE task_id = ? ORDER BY seq",
+            (task_id,),
+        )
+        return [
+            LessonContradiction(
+                task_id=row["task_id"],
+                lesson_id=row["lesson_id"],
+                reasoning=row["reasoning"],
+                evidence=tuple(json.loads(row["evidence"])),
+                model=row["model"],
+            )
+            for row in rows
+        ]
+
+    def contradicted_lesson_ids(self) -> set[str]:
+        rows = self._conn.execute("SELECT DISTINCT lesson_id FROM lesson_contradictions")
+        return {row["lesson_id"] for row in rows}
 
     def _insert_gqm_proposal(self, proposal: GqmProposal) -> None:
         proposal_id = str(uuid.uuid4())
@@ -1642,14 +1685,6 @@ class SqliteStore:
                 "UPDATE packages SET superseded_by = ? WHERE id = ?", (superseded_by, package_id)
             )
 
-    def add_contradictions(self, package_ids: Sequence[str], spans: Sequence[str]) -> None:
-        with self._write_from_latest():
-            self._conn.executemany(
-                "INSERT INTO package_contradictions (package_id, span) VALUES (?, ?)"
-                " ON CONFLICT DO NOTHING",
-                [(package_id, span) for package_id in package_ids for span in spans],
-            )
-
     def find_package(self, package_id: str) -> Package | None:
         row = self._conn.execute("SELECT * FROM packages WHERE id = ?", (package_id,)).fetchone()
         return None if row is None else self._package_from(row)
@@ -1666,10 +1701,6 @@ class SqliteStore:
         ).fetchall()
         history = self._conn.execute(
             "SELECT state, reason FROM package_history WHERE package_id = ? ORDER BY position",
-            (row["id"],),
-        ).fetchall()
-        contradictions = self._conn.execute(
-            "SELECT span FROM package_contradictions WHERE package_id = ? ORDER BY rowid",
             (row["id"],),
         ).fetchall()
         scope: dict[str, list[str]] = json.loads(row["scope_json"])
@@ -1692,7 +1723,6 @@ class SqliteStore:
             history=tuple(StateChange(PackageState(h["state"]), h["reason"]) for h in history),
             superseded_by=row["superseded_by"],
             baseline=self._baseline_of(row["id"]),
-            contradictions=tuple(c["span"] for c in contradictions),
         )
 
     def _baseline_of(self, package_id: str) -> Baseline | None:

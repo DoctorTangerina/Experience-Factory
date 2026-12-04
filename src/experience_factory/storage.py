@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     )
     from experience_factory.gqm_proposals import GqmProposal
     from experience_factory.harness_adapters import HarnessCapability
+    from experience_factory.lesson_contradictions import LessonContradiction
     from experience_factory.lessons import LessonLearnedProposal
     from experience_factory.outcomes import (
         DownstreamSignal,
@@ -250,13 +251,8 @@ class LessonPromotionStore(Protocol):
         """When the Analyst proposed each Lesson Learned admitted so far, by Package id."""
         ...
 
-    def ended_tasks(self) -> list[TaskEnd]:
-        """Every ended Task with its Project and the time it ended, in the order they opened."""
-        ...
-
-    def add_contradictions(self, package_ids: Sequence[str], spans: Sequence[str]) -> None:
-        """Store the Trace spans cited in `spans` as contradicting each of the given Packages, after
-        the ones already stored for it."""
+    def contradicted_lesson_ids(self) -> set[str]:
+        """The ids of the Lessons Learned that any stored contradiction names."""
         ...
 
     def put_recurrence_threshold(self, tasks: int) -> None:
@@ -285,13 +281,19 @@ class AnalysisStore(OutcomeStore, LessonProposalStore, GqmProposalStore, Protoco
         signals_considered: int,
         lessons: Sequence[LessonLearnedProposal],
         gqm_proposals: Sequence[GqmProposal],
+        contradictions: Sequence[LessonContradiction],
     ) -> None:
         """Store what one analysis of the Task found last, all at once: the Task's next Outcome
         revision, holding `assessments` in order and taking into account the Task's first
         `signals_considered` downstream signals (no revision if `assessments` is None), the
-        Lesson Learned proposals `lessons` after the Task's earlier ones, and the GQM proposals
+        Lesson Learned proposals `lessons` after the Task's earlier ones, the GQM proposals
         `gqm_proposals` after the Task's earlier ones, their Questions and Metrics entering the GQM
-        plan as proposed."""
+        plan as proposed, and the lesson contradictions `contradictions` after the Task's earlier
+        ones."""
+        ...
+
+    def lesson_contradictions(self, task_id: str) -> list[LessonContradiction]:
+        """The stored lesson contradictions of the Task with id `task_id`, in the order stored."""
         ...
 
     def task_characterization(self, task_id: str) -> Characterization | None:

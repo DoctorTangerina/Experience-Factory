@@ -34,6 +34,7 @@ from experience_factory.harness_adapters import (
     HarnessCapability,
 )
 from experience_factory.lesson_admission import LessonAdmission
+from experience_factory.lesson_contradictions import LessonContradiction
 from experience_factory.lesson_promotion import LessonPromotion
 from experience_factory.lessons import LessonLearnedProposal
 from experience_factory.outcomes import DownstreamSignalKind, Outcome
@@ -74,7 +75,7 @@ class ExperienceBase:
         self._step_models = StepModels(store)
         models = FoundationModels(foundation_models)
         self._lesson_promotion = LessonPromotion(
-            store, self._packages, self._traces, self._step_models, models, clock
+            store, self._packages, self._step_models, models, clock
         )
         self._packager = Packager(
             LessonAdmission(store, store, self._plan),
@@ -88,6 +89,7 @@ class ExperienceBase:
             self._traces,
             self._evidence_packs,
             self._data_packages,
+            self._packages,
             self._step_models,
             models,
             clock,
@@ -364,8 +366,10 @@ class ExperienceBase:
         Last, each analysis assesses the Task's Outcome per selected Goal in force, with the model
         set for the Outcome step, and records the Outcome's next revision (`outcome`), then
         proposes Lessons Learned that serve those Goals, with the model set for the Lesson Learned
-        proposal step (`proposed_lessons_learned`). Unlike Metric extraction, both run even once
-        retention has reduced the Trace, from what was kept.
+        proposal step (`proposed_lessons_learned`), and finds the Project's Lessons Learned that the
+        Trace contradicts, with the model set for the Trace check step (`lesson_contradictions`).
+        Unlike Metric extraction, these run even once retention has reduced the Trace, from what
+        was kept.
         """
         self._analyst.run(task_id)
 
@@ -442,6 +446,16 @@ class ExperienceBase:
         whose model is also the judge of a proposed Judged Metric (ADR-0013).
         """
         return self._analyst.gqm_proposals(task_id)
+
+    def lesson_contradictions(self, task_id: str) -> list[LessonContradiction]:
+        """The Lessons Learned of its Project that the Analyst found the Trace of the Task with id
+        `task_id` to contradict, in the order found. Each completed analysis of the Task adds its
+        own; none is ever removed. The Packager promotes no lesson they name.
+
+        Only the lessons already in the Experience Base when the Task is analysed are checked, and
+        none without a model set for the Trace check step.
+        """
+        return self._analyst.lesson_contradictions(task_id)
 
     def claim_trace_mismatches(self, task_id: str) -> list[ClaimTraceMismatch]:
         """The claim/Trace mismatches the Analyst recorded for the Task with id `task_id`, in the

@@ -41,7 +41,7 @@ The synchronous, read-only Experience Factory role at Task start. It characteriz
 _Avoid_: Retriever, recommender
 
 **Analyst**:
-The Experience Factory role that examines one finished Task. It extracts Metrics by answering Questions over the Trace and Evidence Pack, assesses the Outcome, proposes Lessons Learned, and proposes Questions and Metrics for what the GQM plan cannot measure yet, which a human approves (ADR-0013).
+The Experience Factory role that examines one finished Task. It extracts Metrics by answering Questions over the Trace and Evidence Pack, assesses the Outcome, proposes Lessons Learned, finds which existing ones the Trace contradicts, and proposes Questions and Metrics for what the GQM plan cannot measure yet, which a human approves (ADR-0013).
 _Avoid_: Reflector, reviewer
 
 **Packager**:
@@ -85,7 +85,7 @@ The entry state of a Package: a lesson the Analyst proposed and the Packager adm
 _Avoid_: Insight, memory, note
 
 **Candidate Package**:
-A Package promoted from Lessons Learned because the same lesson recurred across Tasks of one Project and that Project's Traces don't contradict it, but whose effect on Outcomes hasn't been measured yet.
+A Package promoted from Lessons Learned because the same lesson recurred across Tasks of one Project and the Analyst found no Trace that contradicts it, but whose effect on Outcomes hasn't been measured yet.
 
 **Validated Package**:
 A Package whose effect on Outcomes has been measured as positive, or a Relationship Package, whose numbers are computed. Only Validated Packages cross Project boundaries. A human may fast-track or veto at any stage.
