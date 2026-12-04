@@ -21,13 +21,13 @@ from experience_factory import (
     ExperienceFactoryStep,
     Goal,
     JsonValue,
-    Judge,
     Manifest,
     PackageType,
     PlanLedger,
     Prompt,
     Rationale,
     RisksAndAssumptions,
+    StepModel,
     Task,
     ToolCall,
     TraceSegment,
@@ -43,8 +43,8 @@ from tests.support import (
     open_arrangeable_experience_base,
 )
 
-LESSON_MODEL = Judge(provider=FAKE_PROVIDER, model="fake-lessons-1", effort="medium")
-OUTCOME_MODEL = Judge(provider=FAKE_PROVIDER, model="fake-outcome-1", effort="medium")
+LESSON_MODEL = StepModel(provider=FAKE_PROVIDER, model="fake-lessons-1", effort="medium")
+OUTCOME_MODEL = StepModel(provider=FAKE_PROVIDER, model="fake-outcome-1", effort="medium")
 CHARACTERIZATION = Characterization(
     schema_version="1", attributes={"task_type": "bugfix", "language": "python"}
 )

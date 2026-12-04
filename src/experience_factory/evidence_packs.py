@@ -72,6 +72,18 @@ class Claim:
 
 
 @dataclass(frozen=True)
+class ClaimReference:
+    """Which claim of which Task's Evidence Pack a citation names. Its text,
+    `"<task id>#claim-<claim id>"`, is what the Analyst's findings cite as evidence."""
+
+    task_id: str
+    claim_id: str
+
+    def __str__(self) -> str:
+        return f"{self.task_id}#claim-{self.claim_id}"
+
+
+@dataclass(frozen=True)
 class PlanLedger:
     """What the Project Agent planned, what it actually did, and each deviation between the two."""
 

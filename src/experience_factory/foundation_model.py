@@ -12,6 +12,7 @@ callers compare the model used with the one they asked for (`is_same_model`).
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
@@ -58,6 +59,29 @@ class ModelRequest:
     effort: str
     instructions: str
     input: str
+    output_schema: Mapping[str, JsonValue]
+
+
+class ChosenModel(Protocol):
+    """The model a call goes to: a Judged Metric's judge, or an Experience Factory step's model."""
+
+    @property
+    def provider(self) -> str: ...
+
+    @property
+    def model(self) -> str: ...
+
+    @property
+    def effort(self) -> str: ...
+
+
+@dataclass(frozen=True)
+class ModelPrompt:
+    """What one structured call asks, whichever model it goes to: instructions, the JSON document
+    they are about, and the JSON Schema the answer must match."""
+
+    instructions: str
+    document: Mapping[str, JsonValue]
     output_schema: Mapping[str, JsonValue]
 
 
@@ -130,15 +154,24 @@ class FoundationModels:
         self._adapters = {adapter.provider: adapter for adapter in adapters}
 
     def complete(
-        self, provider: str, request: ModelRequest, *, on_spend: Callable[[Spend], None]
+        self, chosen: ChosenModel, prompt: ModelPrompt, *, on_spend: Callable[[Spend], None]
     ) -> Completion:
-        """Make `request` with `provider`'s adapter and return its answer once it matches the
-        request's output schema. `on_spend` learns what the call used as soon as it returns, so an
-        answer that fails validation is still accounted for."""
+        """Put `prompt` to the `chosen` model, through its provider's adapter, and return its answer
+        once it matches the prompt's output schema. `on_spend` learns what the call used as soon as
+        it returns, so an answer that fails validation is still accounted for."""
+        provider = chosen.provider
         adapter = self._adapters.get(provider)
         if adapter is None:
             raise UnknownProviderError(f"no foundation-model adapter for provider {provider!r}")
-        response = adapter.complete(request)
+        response = adapter.complete(
+            ModelRequest(
+                model=chosen.model,
+                effort=chosen.effort,
+                instructions=prompt.instructions,
+                input=json.dumps(prompt.document, ensure_ascii=False),
+                output_schema=prompt.output_schema,
+            )
+        )
         spend = Spend(
             provider=provider,
             model=response.model,
@@ -146,7 +179,7 @@ class FoundationModels:
             cost_usd=adapter.cost_usd(response.model, response.usage),
         )
         on_spend(spend)
-        _validate(response.output, request.output_schema)
+        _validate(response.output, prompt.output_schema)
         return Completion(output=response.output, spend=spend)
 
 

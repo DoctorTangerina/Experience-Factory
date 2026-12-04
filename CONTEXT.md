@@ -48,6 +48,10 @@ _Avoid_: Reflector, reviewer
 The Experience Factory role that admits Lessons Learned to the Experience Base and works across many Tasks to generalize, validate and retire Packages. It is the only writer of the Experience Base. It runs periodically, and also on demand to admit a Predecessor Task's Lessons Learned.
 _Avoid_: Consolidator, curator
 
+**Step Model**:
+The model (provider, model, effort) the Organization sets for one LLM step of the Experience Factory, such as assessing Outcomes. A step with no Step Model is not run. It is not a judge: a judge belongs to a Judged Metric's definition, though a Judged Metric the Analyst proposes takes the proposing step's model as its judge (ADR-0013).
+_Avoid_: Judge (for a step's model)
+
 **Experience Base**:
 The store of packaged experience that agents read from. Only the Packager writes to it.
 _Avoid_: Memory, knowledge base, vector store

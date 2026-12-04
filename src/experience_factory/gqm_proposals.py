@@ -10,16 +10,19 @@ a human approves them: the Analyst cannot change what is measured on its own (AD
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Container, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING
 
+from experience_factory.foundation_model import ModelPrompt
 from experience_factory.gqm import Metric, MetricDefinition, MetricKind, Question, is_blank
 from experience_factory.objective_metrics import COMPUTATIONS
+from experience_factory.task_analysis import keep_citations
 
 if TYPE_CHECKING:
     from experience_factory.gqm import Goal, Judge
+    from experience_factory.task_analysis import TaskAnalysis
     from experience_factory.traces import JsonValue
 
 
@@ -112,7 +115,7 @@ def _comparable(text: str) -> str:
 def screen_gqm_proposal(
     candidate: CandidateGqmProposal,
     goals: Mapping[str, Goal],
-    citable: Iterable[str],
+    citable: Container[str],
     taken: TakenNames,
     *,
     judge: Judge,
@@ -128,8 +131,7 @@ def screen_gqm_proposal(
     dropped, and so is a Metric repeating a name `taken` holds for its Question; a proposal left
     with no Metric is not proposed, nor a Question repeating a text `taken` holds for its Goal.
     What is kept is added to `taken`. `judge` judges the Judged Metrics proposed."""
-    resolvable = set(citable)
-    cited = tuple(ref for ref in dict.fromkeys(candidate.evidence) if ref in resolvable)
+    cited = keep_citations(candidate.evidence, citable)
     if not cited:
         return None
     if candidate.question_id is not None:
@@ -182,7 +184,7 @@ def _new_element_id() -> str:
 
 
 def candidate_gqm_proposals(output: Mapping[str, JsonValue]) -> list[CandidateGqmProposal]:
-    """The proposals in an answer that matches `GQM_SCHEMA`: its Metric proposals, then its
+    """The proposals in an answer that matches `_GQM_SCHEMA`: its Metric proposals, then its
     Question proposals, each in the order given."""
     metrics, questions = output["metrics"], output["questions"]
     assert isinstance(metrics, list) and isinstance(questions, list), "per the output schema"
@@ -242,7 +244,22 @@ def _references(value: JsonValue) -> tuple[str, ...]:
     return tuple(str(reference) for reference in value)
 
 
-GQM_INSTRUCTIONS = """\
+def gqm_prompt(analysis: TaskAnalysis) -> ModelPrompt:
+    """What the GQM proposal step asks its model."""
+    return ModelPrompt(
+        instructions=_GQM_INSTRUCTIONS,
+        document={
+            **analysis.proposal_document(with_questions=True),
+            "computations": [
+                {"id": computation_id, "measures": (computation.__doc__ or "").strip()}
+                for computation_id, computation in COMPUTATIONS.items()
+            ],
+        },
+        output_schema=_GQM_SCHEMA,
+    )
+
+
+_GQM_INSTRUCTIONS = """\
 You propose additions to a GQM measurement plan from a finished Task that an AI agent carried \
 out. The plan refines measurement Goals into Questions, each answered by Metrics. The input is \
 JSON: the Goals the Task was selected for (each with its id, its purpose, issue, object and \
@@ -281,7 +298,7 @@ _METRIC_SCHEMA: dict[str, JsonValue] = {
 
 _EVIDENCE_SCHEMA: dict[str, JsonValue] = {"type": "array", "items": {"type": "string"}}
 
-GQM_SCHEMA: Mapping[str, JsonValue] = {
+_GQM_SCHEMA: Mapping[str, JsonValue] = {
     "type": "object",
     "properties": {
         "metrics": {

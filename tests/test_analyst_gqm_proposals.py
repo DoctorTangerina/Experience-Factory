@@ -28,6 +28,7 @@ from experience_factory import (
     Question,
     Rationale,
     RisksAndAssumptions,
+    StepModel,
     Task,
     ToolCall,
     TraceSegment,
@@ -41,7 +42,7 @@ from tests.support import (
     define_project_goal,
 )
 
-GQM_MODEL = Judge(provider=FAKE_PROVIDER, model="fake-gqm-1", effort="medium")
+GQM_MODEL = StepModel(provider=FAKE_PROVIDER, model="fake-gqm-1", effort="medium")
 CHARACTERIZATION = Characterization(schema_version="1", attributes={"task_type": "bugfix"})
 PATTERN = "The agent reran the whole suite three times before running the failing test alone."
 
@@ -146,6 +147,9 @@ def _answer(
     metrics: list[JsonValue] | None = None, questions: list[JsonValue] | None = None
 ) -> dict[str, JsonValue]:
     return {"metrics": metrics or [], "questions": questions or []}
+
+
+# BS-006: Proposed Metrics go to a human
 
 
 def test_a_metric_proposal_is_recorded_as_proposed_not_in_force(
@@ -336,7 +340,9 @@ def test_a_proposed_judged_metric_is_judged_by_the_gqm_proposal_steps_model(
     (metric,) = proposal.metrics
     assert metric.definition.kind is MetricKind.JUDGED
     assert metric.definition.rubric == rubric
-    assert metric.definition.judge == GQM_MODEL
+    assert metric.definition.judge == Judge(
+        provider=GQM_MODEL.provider, model=GQM_MODEL.model, effort=GQM_MODEL.effort
+    )
 
 
 @pytest.mark.parametrize("rubric", [None, "", "   "])
@@ -528,7 +534,7 @@ def test_a_failed_analysis_proposes_nothing_to_the_gqm_plan(
     experience_base.set_step_model(ExperienceFactoryStep.GQM_PROPOSAL, GQM_MODEL)
     experience_base.set_step_model(
         ExperienceFactoryStep.LESSON_PROPOSAL,
-        Judge(provider=FAKE_PROVIDER, model="fake-lessons-1", effort="medium"),
+        StepModel(provider=FAKE_PROVIDER, model="fake-lessons-1", effort="medium"),
     )
     task = _ended_task(experience_base, adapter, [goal])
     span = f"{task.id}#span-2"
